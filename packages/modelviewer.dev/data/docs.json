@@ -2314,7 +2314,7 @@
       {
         "name": "walls",
         "htmlName": "walls",
-        "description": "When <span class=\"attribute\">src-is-room</span> is true, controls visibility of base-model wall shell nodes: a group named <code>walls</code> (case-insensitive) or any object whose name starts with <code>wall_</code>. Also hides or shows placed objects whose <code>userData.attachedWallName</code> matches that wall (combined with camera backface rules when <span class=\"attribute\">walls</span> is true). No effect when src-is-room is false. Defaults to false (Lit boolean).",
+        "description": "When <span class=\"attribute\">src-is-room</span> is true, controls visibility of base-model wall shell nodes: a group named <code>walls</code> (case-insensitive) or any object whose name starts with <code>wall_</code>. Also hides or shows placed objects whose <code>userData.attachedWallName</code> matches that wall (combined with camera backface rules when <span class=\"attribute\">walls</span> is true). Also hides inner wall meshes (<code>innerWall_*</code>); use <span class=\"attribute\">wall-mode</span> to hide only the outer walls and <span class=\"attribute\">inner-wall-mode</span> to change how inner walls are drawn. No effect when src-is-room is false. Defaults to false (Lit boolean).",
         "links": [
           "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>",
           "<a href=\"../examples/ld_measure/#room-measure-grid\">Room measure + grid</a>"
@@ -2340,13 +2340,25 @@
       {
         "name": "innerWallMode",
         "htmlName": "inner-wall-mode",
-        "description": "When <span class=\"attribute\">src-is-room</span> is true, sets how internal wall meshes are drawn. Matches <code>innerWall_&lt;n&gt;_left</code>, <code>_right</code>, <code>_top</code>, <code>_cap_start</code>, <code>_cap_end</code>, <code>_reveal</code>, and <code>innerSkirting_</code> / <code>innerPanelling_</code> on a side. <code>solid</code> keeps the authored materials and hides <code>innerWallCutaway_*</code>. <code>transparent</code> draws the full-height meshes translucent from one shared glass material per authored material, independent of the camera, and hides the cutaway. <code>cutaway</code> hides the full-height set and shows the cutaway meshes with their authored materials. <code>hidden</code> hides both. Placed objects snapped to a full-height inner wall are hidden in <code>cutaway</code> and <code>hidden</code>, and shown again in <code>solid</code> and <code>transparent</code>, without being removed. Perimeter <code>wall_*</code> meshes are not affected. Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
+        "description": "When <span class=\"attribute\">src-is-room</span> is true, sets how internal wall meshes are drawn. Matches <code>innerWall_&lt;n&gt;_left</code>, <code>_right</code>, <code>_top</code>, <code>_cap_start</code>, <code>_cap_end</code>, <code>_reveal</code>, and <code>innerSkirting_</code> / <code>innerPanelling_</code> on a side. <code>solid</code> keeps the authored materials and hides <code>innerWallCutaway_*</code>. <code>transparent</code> draws the full-height meshes translucent from one shared glass material per authored material, independent of the camera, and hides the cutaway. <code>cutaway</code> hides the full-height set and shows the cutaway meshes with their authored materials. <code>hidden</code> hides both. Placed objects snapped to a full-height inner wall are hidden in <code>cutaway</code> and <code>hidden</code>, and shown again in <code>solid</code> and <code>transparent</code>, without being removed. Perimeter <code>wall_*</code> meshes are not affected (see <span class=\"attribute\">wall-mode</span>). Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
         "links": [
           "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>"
         ],
         "default": {
           "default": "solid",
           "options": "solid, transparent, cutaway, hidden"
+        }
+      },
+      {
+        "name": "wallMode",
+        "htmlName": "wall-mode",
+        "description": "When <span class=\"attribute\">src-is-room</span> and <span class=\"attribute\">walls</span> are true, sets whether the outer (perimeter) walls are drawn: a group named <code>walls</code> or any object whose name starts with <code>wall_</code>. <code>solid</code> shows them. <code>hidden</code> hides them, together with their <code>skirting_&lt;n&gt;</code> and the placed objects snapped to them (<code>userData.attachedWallName</code>); those objects stay in the scene and show again in <code>solid</code>. Inner walls are not affected; use <span class=\"attribute\">inner-wall-mode</span> for them. When <span class=\"attribute\">walls</span> is false, all walls are hidden and this attribute makes no difference. Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
+        "links": [
+          "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>"
+        ],
+        "default": {
+          "default": "solid",
+          "options": "solid, hidden"
         }
       }
     ],

@@ -51,11 +51,13 @@ import {
   isInnerWallCutaway,
   isInnerWallPart,
   isRoomFloorShellNode,
+  isRoomPerimeterWallShellNode,
   isRoomWallNode,
   isRoomWallShellNode,
   tryResnapToNearestWall,
   type SurfaceSnapHit,
 } from '../../utilities/surface-snapping.js';
+import {normalizeWallMode} from '../../utilities/wall-mode.js';
 import {
   InnerWallModeState,
   isAttachedToInnerWall,
@@ -420,6 +422,7 @@ export declare interface LDModularInterface {
   floor: boolean;
   /** `solid`, `transparent`, `cutaway`, or `hidden`. Any other value behaves as `solid`. */
   innerWallMode: string;
+  wallMode: string;
   /**
    * Where the loaded room's feature data came from. `ldBuilder` is the
    * validated extras object. `detected` is reserved for a later calculation.
@@ -630,6 +633,14 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
     innerWallMode: string = 'solid';
 
     /**
+     * `solid` or `hidden`. `hidden` hides the outer (perimeter) walls while
+     * `walls` is on. No effect when `walls` is off. Inner walls follow
+     * `inner-wall-mode`.
+     */
+    @property({ type: String, attribute: 'wall-mode' })
+    wallMode: string = 'solid';
+
+    /**
      * Where the loaded room's feature data came from. `ldBuilder` is the
      * validated extras object. `detected` is reserved for a later calculation.
      * Null when the model has neither. Snapping and the wall attributes still
@@ -810,6 +821,7 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
 
       if (
         changedProperties.has('walls') ||
+        changedProperties.has('wallMode') ||
         changedProperties.has('floor') ||
         changedProperties.has('srcIsRoom')
       ) {
@@ -1385,10 +1397,15 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       });
     }
 
+    /** Outer walls (and what is snapped to them) show only when `walls` is on and `wall-mode` is `solid`. */
+    private _outerWallsVisible(): boolean {
+      return !!this.walls && normalizeWallMode(this.wallMode) === 'solid';
+    }
+
     /**
-     * Applies `walls` / `floor` to wall shell nodes (`wall_*`, `innerWall_*`,
-     * optional `walls` / `innerWalls` groups) and floor shell nodes (`floor_*`,
-     * or a node named `floor`) when
+     * Applies `walls` / `wall-mode` / `floor` to wall shell nodes (`wall_*`,
+     * `innerWall_*`, optional `walls` / `innerWalls` groups) and floor shell
+     * nodes (`floor_*`, or a node named `floor`) when
      * `src-is-room` is set; no-op otherwise (and clears overrides when room mode
      * is off).
      */
@@ -1402,7 +1419,9 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       const baseModel = getBaseModelObject(scene);
       if (!baseModel) return;
       baseModel.traverse((child) => {
-        if (this._isRoomWallShellNode(child.name)) {
+        if (isRoomPerimeterWallShellNode(child.name)) {
+          child.visible = this._outerWallsVisible();
+        } else if (this._isRoomWallShellNode(child.name)) {
           const modeOwnsMesh =
             isInnerWallPart(child.name) || isInnerWallCutaway(child.name);
           // Inner-wall mode chooses solid, glass, or cutaway meshes. Forcing
@@ -1425,14 +1444,14 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       if (typeof host.log === 'function') {
         const counts = this._countRoomShellNodes();
         host.log(
-          `[src-is-room] Room tagged surfaces (${source}): walls=${this.walls}, floor=${this.floor}; ` +
+          `[src-is-room] Room tagged surfaces (${source}): walls=${this.walls}, wall-mode=${normalizeWallMode(this.wallMode)}, floor=${this.floor}; ` +
             `matched ${counts.walls} wall node(s), ${counts.floors} floor node(s)` +
             (counts.walls === 0 || counts.floors === 0
               ? ' (untagged surfaces snap by face orientation)'
               : '') +
             '. ' +
             'Wall shell: `walls`, `wall_*`, `innerWalls`, or `innerWall_*`; floor shell: `floor` or `floor_*`. ' +
-            'Wall attachments follow `walls` and camera backface; floor-surface attachments follow `floor`.'
+            'Outer walls also follow `wall-mode`. Wall attachments follow `walls`, `wall-mode` and camera backface; floor-surface attachments follow `floor`.'
         );
       }
     }
@@ -4943,7 +4962,10 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
           .copy(this._tmpWallWorldPos)
           .sub(this._tmpCameraWorldPos);
         if (this._tmpCameraToWallDir.lengthSq() <= 1e-8) {
-          this._setWallAttachmentsVisibility(wallName, this.walls);
+          this._setWallAttachmentsVisibility(
+            wallName,
+            this._outerWallsVisible()
+          );
           return;
         }
         this._tmpCameraToWallDir.normalize();
@@ -4953,7 +4975,7 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
         const cameraWantsAttachmentsVisible = !wallBackFacingCamera;
         this._setWallAttachmentsVisibility(
           wallName,
-          this.walls && cameraWantsAttachmentsVisible
+          this._outerWallsVisible() && cameraWantsAttachmentsVisible
         );
       });
 
