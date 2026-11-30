@@ -1,6 +1,6 @@
 {
   "name": "@london-dynamics/model-viewer",
-  "version": "4.17.1",
+  "version": "4.18.0",
   "description": "Easily display interactive 3D models on the web and in AR!",
   "repository": {
     "url": "git+https://github.com/london-dynamics/model-viewer.git"
@@ -110,7 +110,7 @@
     "three": "^0.172.0"
   },
   "devDependencies": {
-    "@london-dynamics/types": "0.1.8",
+    "@london-dynamics/types": "0.2.15",
     "@rollup/plugin-commonjs": "^28.0.3",
     "@rollup/plugin-node-resolve": "^16.0.0",
     "@rollup/plugin-replace": "^6.0.2",

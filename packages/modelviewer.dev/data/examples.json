@@ -546,6 +546,10 @@
         "name": "Grid shape lines"
       },
       {
+        "htmlId": "grid-shapes-curves",
+        "name": "Grid shape thickness and curves"
+      },
+      {
         "htmlId": "room-measure-grid",
         "name": "Room measure and grid"
       }
