@@ -14,11 +14,14 @@
  */
 
 import {property} from 'lit/decorators.js';
-import {ACESFilmicToneMapping, AgXToneMapping, CineonToneMapping, LinearToneMapping, NeutralToneMapping, NoToneMapping, ReinhardToneMapping, Texture} from 'three';
+import {ACESFilmicToneMapping, AgXToneMapping, CineonToneMapping, CustomToneMapping, LinearToneMapping, NeutralToneMapping, NoToneMapping, ReinhardToneMapping, Texture} from 'three';
 
+import {FILMIC_HIGH_CONTRAST_TONE_MAPPING, installFilmicHighContrastPresentation} from '../three-components/filmic-high-contrast.js';
 import ModelViewerElementBase, {$needsRender, $progressTracker, $renderer, $scene, $shouldAttemptPreload} from '../model-viewer-base.js';
 import {ShadowMode} from '../three-components/ModelScene.js';
 import {clamp, Constructor, deserializeUrl} from '../utilities.js';
+
+installFilmicHighContrastPresentation();
 
 export const BASE_OPACITY = 0.5;
 const DEFAULT_SHADOW_INTENSITY = 0.0;
@@ -27,7 +30,7 @@ const DEFAULT_SHADOW_MODE: ShadowMode = 'soft-shadow';
 const DEFAULT_EXPOSURE = 1.0;
 
 export type ToneMappingValue = 'auto'|'aces'|'agx'|'commerce'|'neutral'|
-    'reinhard'|'cineon'|'linear'|'none';
+    'reinhard'|'cineon'|'linear'|'none'|'filmic-high-contrast';
 
 export const $currentEnvironmentMap = Symbol('currentEnvironmentMap');
 export const $currentBackground = Symbol('currentBackground');
@@ -118,6 +121,8 @@ export const EnvironmentMixin = <T extends Constructor<ModelViewerElementBase>>(
             this.toneMapping === 'cineon'   ? CineonToneMapping :
             this.toneMapping === 'linear'   ? LinearToneMapping :
             this.toneMapping === 'none'     ? NoToneMapping :
+            this.toneMapping === FILMIC_HIGH_CONTRAST_TONE_MAPPING ?
+                                              CustomToneMapping :
                                               NeutralToneMapping;
         this[$needsRender]();
       }

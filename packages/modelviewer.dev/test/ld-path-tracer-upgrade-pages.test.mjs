@@ -111,13 +111,66 @@ for (const reason of [
 }
 
 assert.match(upstreamHtml, /gkjohnson\.github\.io\/three-gpu-pathtracer/);
+assert.match(upstreamHtml, /--frame-size:\s*640px/);
+assert.match(upstreamHtml, /id="vendor"/);
+assert.match(upstreamHtml, /allow="webgpu"/);
+assert.match(upstreamPage, /FRAME_MIN = 500/);
+assert.match(upstreamPage, /FRAME_MAX = 1000/);
+assert.match(upstreamPage, /FRAME_DEFAULT = 640/);
+assert.match(upstreamPage, /vendorFrame\.src = next/);
+assert.match(upstreamPage, /sidebar'\) === '0'/);
+assert.match(upstreamHtml, /html\.embed #controls/);
+assert.match(upstreamHtml, /id="vendor-pane"/);
+
+const compareHtml = await readFile(
+    resolve(root, 'examples/ld_path_tracer_compare/index.html'), 'utf8');
+assert.match(compareHtml, /ld_path_tracer_upstream\/index\.html/);
+assert.match(compareHtml, /ld_path_tracer_vendor\/index\.html/);
+assert.match(compareHtml, /sidebar', '0'/);
+assert.match(compareHtml, /allow="webgpu"/);
+assert.match(compareHtml, /border:\s*1px solid #111/);
+assert.match(compareHtml, /class="label">LD/);
+assert.match(compareHtml, /id="vendor-source"/);
+assert.match(compareHtml, /value="reference"/);
+assert.match(compareHtml, /value="vendor">Vendor/);
+assert.match(compareHtml, /puzzle-reference\.jpg/);
+assert.match(compareHtml, /94 seconds/);
+assert.match(compareHtml, /Fit screen/);
+assert.match(compareHtml, /id="ours-timing"/);
+assert.match(compareHtml, /id="intensity"/);
+assert.match(compareHtml, /id="exposure"/);
+assert.match(compareHtml, /id="vendor-timing"/);
+const compareEntry = examples.find(
+    (entry) => entry.htmlName === 'ld_path_tracer_compare');
+assert.ok(compareEntry, 'examples.json should list the side-by-side page');
 assert.match(`${upstreamPage}\n${upstreamHtml}`, /tone-mapping/);
 assert.match(models, /NASA JPL M2020 Rover/);
+assert.match(models, /"name": "Puzzle"/);
+assert.match(models, /ld_path_tracer_assets\/puzzle\.glb/);
+assert.match(models, /Montana Angle 1f/);
 assert.match(models, /Perseverance\.glb/);
 assert.match(models, /\.dae/);
 assert.match(models, /\.mpd/);
 assert.doesNotMatch(models, /postProcess\s*\(/);
 assert.equal(
     (models.match(/"url":/g) || []).length,
-    47,
-    'upstream model list should keep all 47 demo models');
+    48,
+    'upstream model list should keep the demo models plus the local puzzle');
+assert.match(models, /montana-angle-1f-lights\.json/);
+assert.match(upstreamPage, /setPathTracerLightRig/);
+const lightRig = JSON.parse(await readFile(
+    resolve(root, 'examples/ld_path_tracer_assets/montana-angle-1f-lights.json'),
+    'utf8'));
+assert.equal(lightRig.environmentIntensity, 0);
+assert.ok(Math.abs(lightRig.exposure - 0.6) < 1e-5);
+assert.equal(lightRig.toneMapping, 'filmic-high-contrast');
+assert.equal(lightRig.worldStrength, 0);
+assert.equal(lightRig.lights.length, 3);
+assert.ok(lightRig.lights.every((light) => Math.abs(light.spread - Math.PI) < 1e-3));
+assert.equal(lightRig.surfaces.length, 1);
+assert.equal(lightRig.surfaces[0].name, 'Backdrop-Light');
+assert.deepEqual(lightRig.surfaces[0].color, [1, 1, 1]);
+assert.equal(lightRig.surfaces[0].roughness, 1);
+assert.equal(lightRig.surfaces[0].metalness, 0);
+assert.ok(lightRig.surfaces[0].positions.length >= 12);
+assert.ok(lightRig.surfaces[0].indices.length >= 6);

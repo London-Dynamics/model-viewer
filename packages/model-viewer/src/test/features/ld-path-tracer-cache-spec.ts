@@ -14,10 +14,10 @@
  */
 
 import {expect} from 'chai';
-import {BoxGeometry, Mesh, MeshStandardMaterial, Scene} from 'three';
+import {BoxGeometry, BufferAttribute, Mesh, MeshStandardMaterial, Ray, Scene, Vector3} from 'three';
 import {MeshBVH} from 'three-mesh-bvh';
 
-import {captureSceneBvh, decodeBvhRecords, encodeBvhRecords, hashMeshPositions, restoreSceneBvh} from '../../three-components/postprocessing/ld-path-tracer/cache/path-tracer-bvh-cache.js';
+import {captureSceneBvh, decodeBvhRecords, encodeBvhRecords, hashMeshPositions, markPathTracerBvh, restoreSceneBvh} from '../../three-components/postprocessing/ld-path-tracer/cache/path-tracer-bvh-cache.js';
 import {acceptCacheFingerprint, decodePathTracerCache, encodePathTracerCache, PathTracerCacheFingerprint} from '../../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-format.js';
 import {PathTracerCacheStore} from '../../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-store.js';
 import {cacheTypesClearedBy, classifyMaterialProperties, defaultPathTracerCacheFlags, PATH_TRACER_CACHE_DEPENDENCIES, PATH_TRACER_CACHE_INVALIDATIONS, typesToApply} from '../../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-types.js';
@@ -283,7 +283,8 @@ suite('path tracer cache payloads', () => {
     const geometry = new BoxGeometry(1, 2, 3);
     const mesh = new Mesh(geometry, new MeshStandardMaterial());
     mesh.name = 'crate';
-    geometry.boundsTree = new MeshBVH(geometry);
+    const stamp = {strategy: 'sah', targetLeafSize: 1};
+    geometry.boundsTree = markPathTracerBvh(new MeshBVH(geometry), stamp);
     const scene = new Scene();
     scene.add(mesh);
     const records = captureSceneBvh(scene);
@@ -294,11 +295,78 @@ suite('path tracer cache payloads', () => {
     copy.name = 'crate';
     const restored = new Scene();
     restored.add(copy);
-    const result = restoreSceneBvh(restored, decoded);
+    const result = restoreSceneBvh(restored, decoded, stamp);
     expect(result.restored).to.equal(1);
     expect(result.missed).to.equal(0);
     expect(copy.geometry.boundsTree).to.not.equal(undefined);
     expect(encoded.byteLength).to.be.greaterThan(32);
+
+    const stale = decodeBvhRecords(encoded);
+    delete stale[0].strategy;
+    delete stale[0].targetLeafSize;
+    const again = new Mesh(geometry.clone(), new MeshStandardMaterial());
+    again.name = 'crate';
+    again.geometry.boundsTree = undefined;
+    const other = new Scene();
+    other.add(again);
+    expect(restoreSceneBvh(other, stale, stamp).restored).to.equal(0);
+    expect(again.geometry.boundsTree).to.equal(undefined);
+  });
+
+  test('a restored BVH hits the same place as the tree it was saved from', () => {
+    const geometry = new BoxGeometry(1, 2, 3);
+    const mesh = new Mesh(geometry, new MeshStandardMaterial());
+    mesh.name = 'crate';
+    const stamp = {strategy: 'sah', targetLeafSize: 1};
+    const originalOrder = geometry.index!.array.slice();
+    geometry.boundsTree = markPathTracerBvh(new MeshBVH(geometry), stamp);
+    const scene = new Scene();
+    scene.add(mesh);
+    const decoded = decodeBvhRecords(encodeBvhRecords(captureSceneBvh(scene)));
+
+    const copyGeometry = geometry.clone();
+    (copyGeometry.index!.array as Uint16Array).set(originalOrder);
+    copyGeometry.boundsTree = undefined;
+    const copy = new Mesh(copyGeometry, new MeshStandardMaterial());
+    copy.name = 'crate';
+    const restored = new Scene();
+    restored.add(copy);
+    expect(restoreSceneBvh(restored, decoded, stamp).restored).to.equal(1);
+
+    const ray = new Ray(new Vector3(0.2, 5, 0.1), new Vector3(0, -1, 0));
+    const built =
+        (geometry.boundsTree as unknown as MeshBVH).raycastFirst(ray, 0);
+    const loaded =
+        (copyGeometry.boundsTree as unknown as MeshBVH).raycastFirst(ray, 0);
+    expect(built).to.not.equal(null);
+    expect(loaded!.distance).to.be.closeTo(built!.distance, 1e-4);
+    expect(loaded!.point.distanceTo(built!.point)).to.be.lessThan(1e-4);
+  });
+
+  test('a Uint32 BVH index replaces a Uint16 attribute instead of truncating', () => {
+    const geometry = new BoxGeometry(1, 1, 1);
+    const mesh = new Mesh(geometry, new MeshStandardMaterial());
+    mesh.name = 'wide';
+    const stamp = {strategy: 'sah', targetLeafSize: 1};
+    geometry.boundsTree = markPathTracerBvh(new MeshBVH(geometry), stamp);
+    const scene = new Scene();
+    scene.add(mesh);
+    const records = decodeBvhRecords(encodeBvhRecords(captureSceneBvh(scene)));
+    const wide = new Uint32Array(records[0].indexCount);
+    wide[0] = 70000;
+    records[0].index = wide.buffer;
+    records[0].indexType = 'u32';
+
+    const copy = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+    copy.name = 'wide';
+    copy.geometry.setIndex(new BufferAttribute(
+        new Uint16Array(copy.geometry.index!.count), 1, false));
+    expect(copy.geometry.index!.array).to.be.instanceOf(Uint16Array);
+    const restored = new Scene();
+    restored.add(copy);
+    expect(restoreSceneBvh(restored, records, stamp).restored).to.equal(1);
+    expect(copy.geometry.index!.array).to.be.instanceOf(Uint32Array);
+    expect(copy.geometry.index!.array[0]).to.equal(70000);
   });
 
   test(

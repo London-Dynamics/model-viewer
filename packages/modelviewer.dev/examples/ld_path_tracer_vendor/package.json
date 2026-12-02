@@ -1,0 +1,12 @@
+{
+  "name": "ld-path-tracer-vendor",
+  "private": true,
+  "type": "module",
+  "description": "Local copy of the three-gpu-pathtracer 0.0.27 demo, bundled against this repo's three and three-gpu-pathtracer.",
+  "scripts": {
+    "build": "node ./build.mjs"
+  },
+  "dependencies": {
+    "@pmndrs/upscaler": "0.3.0"
+  }
+}

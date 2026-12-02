@@ -366,6 +366,16 @@
     ]
   },
   {
+    "name": "LD Path Tracer Compare",
+    "htmlName": "ld_path_tracer_compare",
+    "examples": [
+      {
+        "htmlId": "pair",
+        "name": "Side-by-side path tracer"
+      }
+    ]
+  },
+  {
     "name": "LD Bloom",
     "htmlName": "ld_bloom",
     "examples": [

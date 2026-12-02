@@ -198,7 +198,9 @@ export class MaterialKernel extends ComputeKernel {
 
 					// Stochastically pass through partially transparent surfaces by re-enqueueing
 					// the ray at the hit point, advancing the alpha depth but not the bounce count.
-					let passesThrough = ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
+					// dispersion < 0 marks a bounce card: the camera sees the background,
+					// and rays that have already bounced still shade the card.
+					let passesThrough = ( materialInfo.dispersion < 0.0 && input.currentBounce == 0u ) || ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
 					if ( passesThrough ) {
 
 						// out of transparent bounces, so stop rather than shading a surface that

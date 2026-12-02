@@ -13,15 +13,17 @@
  * limitations under the License.
  */
 
+import {Upscaler} from '@pmndrs/upscaler';
 import {initUNetFromURL} from 'oidn-web';
 import {Camera, Mesh, Object3D, Scene, Vector2} from 'three';
-import {OIDNDenoiser, RANDOM_BLUE_DITHER, RANDOM_PCG, RANDOM_SOBOL, WebGPUPathTracer} from 'three-gpu-pathtracer/webgpu';
+import {FSRUpscaler, OIDNDenoiser, RANDOM_BLUE_DITHER, RANDOM_PCG, RANDOM_SOBOL, WebGPUPathTracer} from 'three-gpu-pathtracer/webgpu';
 import {AVERAGE, CENTER, MeshBVH, SAH} from 'three-mesh-bvh';
 import {WebGPURenderer} from 'three/webgpu';
 
+import {installFilmicHighContrastWebGPU} from '../../filmic-high-contrast.js';
 import {downloadIrradianceKernel, installIrradianceKernel, IrradianceKernelTracer, IrradianceKernelUpload, uninstallIrradianceKernel, uploadIrradianceKernel} from './cache/install-irradiance-kernel.js';
 import {installShadowCatcher} from './cache/install-shadow-catcher.js';
-import {restoreSceneBvh, SerializedBvhMesh} from './cache/path-tracer-bvh-cache.js';
+import {markPathTracerBvh, pathTracerBvhStamp, restoreSceneBvh, SerializedBvhMesh} from './cache/path-tracer-bvh-cache.js';
 import {PathTracerBVHWorker} from './PathTracerBVHWorker.js';
 
 const OIDN_AUX_WEIGHTS =
@@ -79,16 +81,22 @@ export class WebGPUPathTracerSession {
   pause = false;
   frameBudget = 4757192;
   multipleImportanceSampling = true;
-  randomName: PathTracerRandomName = 'sobol';
+  randomName: PathTracerRandomName = 'blue-dither';
   tracedWidth = 0;
   tracedHeight = 0;
+  private displayWidth = 0;
+  private displayHeight = 0;
   maxTextureSize = 8192;
 
   private renderer: WebGPURenderer|null = null;
   private tracer: WebGPUPathTracer|null = null;
   private denoiser: OIDNDenoiser|null = null;
+  private upscaler: FSRUpscaler|null = null;
   private tracedScene: Scene|null = null;
   private denoiseWanted = false;
+  private upscaleWanted = true;
+  private upscaleFailed = false;
+  private sharpness = 1;
   private worker: PathTracerBVHWorker|null = null;
   private buildOptions:
       {strategy: 'sah'|'center'|'average', maxLeafTris: number} = {
@@ -271,6 +279,7 @@ export class WebGPUPathTracerSession {
     }
 
     this.renderer = renderer;
+    installFilmicHighContrastWebGPU(renderer as never);
     const tracer = new WebGPUPathTracer(renderer);
     tracer.renderDelay = 0;
     tracer.dynamicLowRes = true;
@@ -286,6 +295,9 @@ export class WebGPUPathTracerSession {
     this.state = 'ready';
     if (this.denoiseWanted) {
       void this.attachDenoiser();
+    }
+    if (this.upscaleWanted) {
+      this.attachUpscaler();
     }
   }
 
@@ -305,6 +317,26 @@ export class WebGPUPathTracerSession {
     }
   }
 
+  setUpscale(enabled: boolean) {
+    this.upscaleWanted = enabled;
+    this.upscaleFailed = false;
+    if (!enabled) {
+      this.tracer?.setUpscaler(null);
+      return;
+    }
+    if (this.state === 'ready') {
+      this.attachUpscaler();
+    }
+  }
+
+  setSharpness(value: number) {
+    const next = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+    this.sharpness = next;
+    if (this.upscaler != null) {
+      this.upscaler.sharpness = next;
+    }
+  }
+
   setShowRegion(show: boolean) {
     this.showRegion = show;
     this.region.style.display = show ? 'block' : 'none';
@@ -313,7 +345,8 @@ export class WebGPUPathTracerSession {
   layout(
       cssWidth: number, cssHeight: number, tracedWidth: number,
       tracedHeight: number, originX = 0, originY = 0, updateRegion = false,
-      visible?: {x: number, y: number, width: number, height: number}) {
+      visible?: {x: number, y: number, width: number, height: number},
+      displayWidth = tracedWidth, displayHeight = tracedHeight) {
     this.canvas.style.left = `${originX}px`;
     this.canvas.style.top = `${originY}px`;
     this.canvas.style.right = 'auto';
@@ -341,12 +374,20 @@ export class WebGPUPathTracerSession {
     }
     const width = Math.max(1, Math.floor(tracedWidth));
     const height = Math.max(1, Math.floor(tracedHeight));
-    if (width === this.tracedWidth && height === this.tracedHeight) {
+    const presentedWidth = Math.max(1, Math.floor(displayWidth));
+    const presentedHeight = Math.max(1, Math.floor(displayHeight));
+    if (width === this.tracedWidth && height === this.tracedHeight &&
+        presentedWidth === this.displayWidth &&
+        presentedHeight === this.displayHeight) {
       return;
     }
     this.tracedWidth = width;
     this.tracedHeight = height;
-    this.renderer?.setSize(width, height, false);
+    this.displayWidth = presentedWidth;
+    this.displayHeight = presentedHeight;
+    // The drawing buffer stays at the on-screen size. FSR fills it from the
+    // smaller path-tracer target. With the upscaler off, the blit stretches.
+    this.renderer?.setSize(presentedWidth, presentedHeight, false);
     this.tracer?.setSize(width, height);
   }
 
@@ -418,6 +459,13 @@ export class WebGPUPathTracerSession {
     this.tracedScene = scene as Scene;
     this.beginTraceClock();
     this.tracer?.setScene(scene as Scene, camera);
+    // The path tracer builds its own tree, with a different leaf size, for
+    // any mesh that arrives without one. That coarser tree is what a later
+    // reload would trace, and the drawer faces come out darker. Rebuild
+    // those meshes with this session's settings and pack again.
+    if (this.reassertBvh(scene)) {
+      this.tracer?.setScene(scene as Scene, camera);
+    }
     this.applyBenchBackend();
     this.syncIrradianceKernel();
   }
@@ -557,6 +605,9 @@ export class WebGPUPathTracerSession {
     this.tracer?.setDenoiser(null);
     this.denoiser?.dispose();
     this.denoiser = null;
+    this.tracer?.setUpscaler(null);
+    this.upscaler?.dispose();
+    this.upscaler = null;
     this.tracer?.dispose();
     this.tracer = null;
     this.renderer?.dispose();
@@ -603,6 +654,26 @@ export class WebGPUPathTracerSession {
     if (this.appliedRandom !== this.randomName) {
       tracer.setRandom(random);
       this.appliedRandom = this.randomName;
+    }
+  }
+
+  private attachUpscaler() {
+    if (this.tracer == null || this.renderer == null || !this.upscaleWanted ||
+        this.upscaleFailed) {
+      return;
+    }
+    try {
+      if (this.upscaler == null) {
+        this.upscaler = new FSRUpscaler({Upscaler, sharpness: this.sharpness});
+      }
+      this.upscaler.sharpness = this.sharpness;
+      this.tracer.setUpscaler(this.upscaler);
+    } catch (error) {
+      this.upscaleFailed = true;
+      this.tracer.setUpscaler(null);
+      console.warn(
+          '[model-viewer] WebGPU path tracer could not attach the FSR upscaler. The trace is presented without it.',
+          error);
     }
   }
 
@@ -709,7 +780,8 @@ export class WebGPUPathTracerSession {
       void|Promise<void> {
     this.bvhRestored = 0;
     if (this.bvhCacheEnabled && this.bvhRecords != null) {
-      this.bvhRestored = restoreSceneBvh(scene, this.bvhRecords).restored;
+      this.bvhRestored =
+          restoreSceneBvh(scene, this.bvhRecords, this.bvhStamp()).restored;
     }
     let pending = 0;
     scene.traverse((object) => {
@@ -778,7 +850,8 @@ export class WebGPUPathTracerSession {
           mesh.geometry.boundsTree != null) {
         return;
       }
-      mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, options);
+      mesh.geometry.boundsTree =
+          markPathTracerBvh(new MeshBVH(mesh.geometry, options), this.bvhStamp());
     });
   }
 
@@ -796,10 +869,12 @@ export class WebGPUPathTracerSession {
     for (const mesh of meshes) {
       const geometry = mesh.geometry;
       if (worker == null) {
-        geometry.boundsTree = new MeshBVH(geometry, options);
+        geometry.boundsTree =
+            markPathTracerBvh(new MeshBVH(geometry, options), this.bvhStamp());
         continue;
       }
-      geometry.boundsTree = await worker.generate(geometry, options);
+      geometry.boundsTree = markPathTracerBvh(
+          await worker.generate(geometry, options), this.bvhStamp());
     }
   }
 
@@ -808,5 +883,33 @@ export class WebGPUPathTracerSession {
       strategy: BVH_STRATEGY[this.buildOptions.strategy],
       targetLeafSize: this.buildOptions.maxLeafTris,
     };
+  }
+
+  private bvhStamp() {
+    return {
+      strategy: this.buildOptions.strategy,
+      targetLeafSize: this.buildOptions.maxLeafTris,
+    };
+  }
+
+  private reassertBvh(scene: Object3D): boolean {
+    const stamp = this.bvhStamp();
+    const options = this.meshBvhOptions();
+    let replaced = false;
+    scene.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || mesh.geometry == null ||
+          mesh.userData?.pathTracerShadowCatcher === true) {
+        return;
+      }
+      const tree = mesh.geometry.boundsTree as MeshBVH | undefined;
+      if (pathTracerBvhStamp(tree ?? undefined) != null) {
+        return;
+      }
+      mesh.geometry.boundsTree =
+          markPathTracerBvh(new MeshBVH(mesh.geometry, options), stamp);
+      replaced = true;
+    });
+    return replaced;
   }
 }

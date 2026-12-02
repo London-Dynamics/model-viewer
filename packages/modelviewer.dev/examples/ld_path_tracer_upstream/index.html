@@ -35,19 +35,22 @@
     <script src="../../styles/ld-ui-loader.js" data-href="../../styles/ld-ui.css"></script>
     <script src="https://unpkg.com/@tailwindcss/browser@4"></script>
     <style>
+      :root {
+        --frame-size: 640px;
+      }
+
       html,
       body {
-        height: 100%;
         margin: 0;
-        overflow: hidden;
+        min-height: 100%;
       }
 
       body.light-background {
-        background: linear-gradient(#e0e0e0, #c4c4c4);
+        background: #ffffff;
       }
 
       body.dark-background {
-        background: linear-gradient(#111111, #000000);
+        background: #111111;
       }
 
       body.checkerboard {
@@ -61,81 +64,168 @@
         background-size: 20px 20px;
       }
 
-      model-viewer {
-        background: transparent;
-        display: block;
-        height: 100vh;
-        width: 100vw;
+      #page {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px;
+        width: max-content;
       }
 
-      #status,
-      #upstream-link,
-      #limits {
+      #notes {
         font: 12px/1.35 ui-sans-serif, system-ui, sans-serif;
-        max-width: min(36rem, calc(100vw - 18rem));
-        position: fixed;
-        z-index: 1;
+        max-width: 72rem;
       }
 
       #upstream-link {
-        background: rgba(255, 255, 255, 0.88);
-        border-radius: 0.25rem;
         color: #1d4ed8;
-        left: 0.5rem;
-        padding: 0.35rem 0.5rem;
-        top: 0.5rem;
+      }
+
+      #limits,
+      .caption,
+      #status {
+        margin: 0;
       }
 
       #limits {
-        background: rgba(255, 255, 255, 0.88);
-        border-radius: 0.25rem;
         color: #111827;
-        left: 0.5rem;
-        padding: 0.35rem 0.5rem;
-        top: 2.2rem;
+        margin-top: 6px;
+      }
+
+      #compare {
+        align-items: flex-start;
+        display: flex;
+        gap: 16px;
+      }
+
+      .pane {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .caption,
+      #status {
+        font: 12px/1.35 ui-sans-serif, system-ui, sans-serif;
+        max-width: var(--frame-size);
       }
 
       #status {
         background: rgba(17, 24, 39, 0.78);
         border-radius: 0.25rem;
-        bottom: 0.5rem;
         color: white;
-        left: 0.5rem;
         padding: 0.35rem 0.5rem;
       }
+
+      model-viewer,
+      #vendor {
+        background: transparent;
+        border: 0;
+        display: block;
+        height: var(--frame-size);
+        outline: 1px solid rgba(0, 0, 0, 0.35);
+        width: var(--frame-size);
+      }
+
+      #controls {
+        flex: 0 0 245px;
+        width: 245px;
+      }
+
+      #controls .lil-gui {
+        position: relative;
+        right: auto;
+        top: auto;
+        width: 245px;
+      }
+
+      /* ?sidebar=0 is the model-viewer square alone, for the side-by-side iframe page. */
+      html.embed,
+      html.embed body {
+        overflow: hidden;
+      }
+
+      html.embed #page,
+      html.embed #compare,
+      html.embed .pane {
+        gap: 0;
+        height: var(--frame-size);
+        padding: 0;
+        width: var(--frame-size);
+      }
+
+      html.embed #notes,
+      html.embed #controls,
+      html.embed #vendor-pane,
+      html.embed .caption,
+      html.embed #status {
+        display: none;
+      }
+
+      html.embed model-viewer {
+        outline: none;
+      }
     </style>
+    <script>
+      if (new URLSearchParams(location.search).get('sidebar') === '0') {
+        document.documentElement.classList.add('embed');
+      }
+    </script>
   </head>
   <body class="ld light-background" id="upstream">
-    <model-viewer
-      id="viewer"
-      camera-controls
-      interaction-prompt="none"
-      camera-orbit="-45deg 76deg auto"
-      field-of-view="45deg"
-      tone-mapping="aces"
-      exposure="1"
-      environment-intensity="1"
-      shadow-intensity="1"
-      shadow-mode="path-tracer"
-      path-tracer
-      path-tracer-samples="16"
-      path-tracer-samples-threshold="5"
-      path-tracer-bounces="15"
-      path-tracer-render-scale="1"
-      path-tracer-tiles="1 1"
-      path-tracer-denoise
-    ></model-viewer>
-    <a id="upstream-link" href="https://gkjohnson.github.io/three-gpu-pathtracer/index.html" target="_blank" rel="noopener">Open this model in the upstream demo</a>
-    <p id="limits">
-      WebGPU path tracer only. Same model list, HDRs, and lil-gui names as three-gpu-pathtracer 0.0.27.
-      Denoise is Open Image Denoise (OIDN) and runs once path-tracer-samples is reached.
-      model-viewer does not normalize models to a unit sphere, run upstream post-process, or build pedestal and backdrop meshes.
-      Tiles are a WebGL-era attribute and do not split this WebGPU frame.
-      If WebGPU is missing, the page stays on the real-time view.
-      Serve with <code>npm run serve</code> from the repo root after <code>npm run build:dev</code> in packages/model-viewer.
-      <a href="../ld_path_tracer_settings/">Settings page</a>
-    </p>
-    <p id="status"></p>
+    <div id="page">
+      <div id="notes">
+        <a id="upstream-link" href="https://gkjohnson.github.io/three-gpu-pathtracer/index.html" target="_blank" rel="noopener">Open this model in the upstream demo</a>
+        <p id="limits">
+          Both frames are a fixed square, 640 CSS pixels by default.
+          <code>?size=</code> sets that square. The side-by-side page can pick 500, 640, 800, 1000, or fit the screen.
+          The vendor frame is a local copy of the three-gpu-pathtracer 0.0.27 demo, in that same square.
+          Both sides load the same model name and the HDR that model uses in the vendor list.
+          WebGPU path tracer only. Same model list, HDRs, and lil-gui names as three-gpu-pathtracer 0.0.27.
+          Denoise is Open Image Denoise (OIDN) and runs once path-tracer-samples is reached.
+          model-viewer does not normalize models to a unit sphere, run upstream post-process, or build pedestal and backdrop meshes.
+          Tiles are a WebGL-era attribute and do not split this WebGPU frame.
+          If WebGPU is missing, the page stays on the real-time view.
+          Serve with <code>npm run serve</code> from the repo root after <code>npm run build:dev</code> in packages/model-viewer.
+          <code>?sidebar=0</code> hides this sidebar and leaves only the model-viewer square.
+          <a href="../ld_path_tracer_compare/">Side-by-side page</a>
+          <a href="../ld_path_tracer_settings/">Settings page</a>
+        </p>
+      </div>
+      <div id="compare">
+        <section class="pane">
+          <p class="caption" id="ours-caption">model-viewer</p>
+          <model-viewer
+            id="viewer"
+            camera-controls
+            interaction-prompt="none"
+            camera-orbit="-0.011022842rad 1.402062701rad 3.225m"
+            camera-target="-0.001703089m 0.240015203m 0.100077625m"
+            field-of-view="20deg"
+            orientation="0deg 0deg -30deg"
+            tone-mapping="aces"
+            exposure="1.25"
+            skybox-rotation="0deg 0deg 0deg"
+            environment-intensity="0"
+            shadow-intensity="0"
+            shadow-mode="none"
+            path-tracer
+            path-tracer-cache-bvh
+            path-tracer-cache-materials
+          ></model-viewer>
+          <p id="status"></p>
+        </section>
+        <section class="pane" id="vendor-pane">
+          <p class="caption" id="vendor-caption">local vendor copy</p>
+          <iframe
+            id="vendor"
+            title="three-gpu-pathtracer demo"
+            allow="webgpu"
+          ></iframe>
+        </section>
+        <aside id="controls"></aside>
+      </div>
+    </div>
     <script
       type="module"
       src="../../../../node_modules/@london-dynamics/model-viewer/dist/model-viewer.js"

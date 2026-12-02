@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-import {Box3, BufferGeometry, Mesh, Object3D} from 'three';
+import {Box3, BufferAttribute, BufferGeometry, Mesh, Object3D} from 'three';
 import {MeshBVH} from 'three-mesh-bvh';
 
 import {fnv1aHex} from './path-tracer-cache-format.js';
@@ -26,7 +26,39 @@ export interface SerializedBvhMesh {
   index: ArrayBuffer|null;
   indexType: 'u16'|'u32'|'none';
   indirect: ArrayBuffer|null;
+  /**
+   * Builder settings this tree was created with. A record from an older
+   * file, or from a different leaf size, is not restored: the path tracer
+   * would otherwise trace a coarser tree than a fresh build.
+   */
+  strategy?: string;
+  targetLeafSize?: number;
 }
+
+export interface BvhBuildStamp {
+  strategy: string;
+  targetLeafSize: number;
+}
+
+const BVH_BUILD_MARK = Symbol('ldPathTracerBvh');
+
+export const markPathTracerBvh = (bvh: MeshBVH, stamp: BvhBuildStamp): MeshBVH => {
+  (bvh as MeshBVH & { [BVH_BUILD_MARK]?: BvhBuildStamp })[BVH_BUILD_MARK] = stamp;
+  return bvh;
+};
+
+export const pathTracerBvhStamp = (bvh: MeshBVH|undefined): BvhBuildStamp|null => {
+  if (bvh == null) {
+    return null;
+  }
+  return (bvh as MeshBVH & { [BVH_BUILD_MARK]?: BvhBuildStamp })[BVH_BUILD_MARK] ?? null;
+};
+
+const stampsMatch = (
+    record: SerializedBvhMesh,
+    stamp: BvhBuildStamp|undefined,
+    ): boolean => stamp != null && record.strategy === stamp.strategy &&
+    record.targetLeafSize === stamp.targetLeafSize;
 
 const indexTypeOf = (array: ArrayLike<number>|null): 'u16'|'u32'|'none' => {
   if (array == null) {
@@ -57,7 +89,30 @@ const typedIndex = (
                                new Uint32Array(buffer);
 };
 
-export const serializeMeshBvh = (mesh: Mesh): SerializedBvhMesh|null => {
+/**
+ * The BVH leaf offsets address the index order captured with the tree.
+ * Copy into the live attribute when it can hold every value. A Uint16
+ * attribute cannot hold a Uint32 cache, and `array.set` would truncate
+ * those indices, so the attribute is replaced instead.
+ */
+const installCachedIndex = (
+    geometry: BufferGeometry,
+    index: Uint16Array|Uint32Array,
+    ): void => {
+  const existing = geometry.getIndex();
+  if (existing != null && existing.array.constructor === index.constructor &&
+      existing.array.length === index.length) {
+    (existing.array as Uint16Array | Uint32Array).set(index);
+    existing.needsUpdate = true;
+    return;
+  }
+  geometry.setIndex(new BufferAttribute(index, 1, false));
+};
+
+export const serializeMeshBvh = (
+    mesh: Mesh,
+    stamp?: BvhBuildStamp,
+    ): SerializedBvhMesh|null => {
   const geometry = mesh.geometry as BufferGeometry | undefined;
   const boundsTree = geometry?.boundsTree as MeshBVH | undefined;
   const position = geometry?.getAttribute('position');
@@ -70,6 +125,10 @@ export const serializeMeshBvh = (mesh: Mesh): SerializedBvhMesh|null => {
     indirectBuffer: ArrayBufferView|null;
   };
   const index = serialized.index;
+  const built = stamp ?? pathTracerBvhStamp(boundsTree);
+  if (built == null) {
+    return null;
+  }
   return {
     name: mesh.name,
     vertexCount: position.count,
@@ -78,17 +137,22 @@ export const serializeMeshBvh = (mesh: Mesh): SerializedBvhMesh|null => {
     index: bytesOf(index == null ? null : index as unknown as ArrayBufferView),
     indexType: indexTypeOf(index),
     indirect: bytesOf(serialized.indirectBuffer),
+    strategy: built.strategy,
+    targetLeafSize: built.targetLeafSize,
   };
 };
 
-export const captureSceneBvh = (root: Object3D): SerializedBvhMesh[] => {
+export const captureSceneBvh = (
+    root: Object3D,
+    stamp?: BvhBuildStamp,
+    ): SerializedBvhMesh[] => {
   const records: SerializedBvhMesh[] = [];
   root.traverse((object) => {
     const mesh = object as Mesh;
     if (!mesh.isMesh || mesh.userData?.pathTracerShadowCatcher === true) {
       return;
     }
-    const record = serializeMeshBvh(mesh);
+    const record = serializeMeshBvh(mesh, stamp);
     if (record != null) {
       records.push(record);
     }
@@ -139,9 +203,18 @@ export const restoreMeshBvh = (
           indirectBuffer: indirect,
         } as never,
         geometry,
-        {setIndex: index != null});
+        {setIndex: false});
+    if (index != null) {
+      installCachedIndex(geometry, index);
+    }
     geometry.boundingBox = bvh.getBoundingBox(new Box3());
     geometry.boundsTree = bvh;
+    if (record.strategy != null && record.targetLeafSize != null) {
+      markPathTracerBvh(bvh, {
+        strategy: record.strategy,
+        targetLeafSize: record.targetLeafSize,
+      });
+    }
     return bvh;
   } catch (error) {
     console.warn(
@@ -165,6 +238,8 @@ export const encodeBvhRecords =
           rootLengths,
           indexBytes: record.index?.byteLength ?? 0,
           indirectBytes: record.indirect?.byteLength ?? 0,
+          strategy: record.strategy,
+          targetLeafSize: record.targetLeafSize,
         };
       });
       const json = new TextEncoder().encode(JSON.stringify(directory));
@@ -204,6 +279,8 @@ export const decodeBvhRecords = (bytes: Uint8Array): SerializedBvhMesh[] => {
                       rootLengths: number[];
                       indexBytes: number;
                       indirectBytes: number;
+                      strategy?: string;
+                      targetLeafSize?: number;
                     }>;
   let cursor = 4 + jsonLength;
   const take = (length: number): ArrayBuffer|null => {
@@ -231,6 +308,8 @@ export const decodeBvhRecords = (bytes: Uint8Array): SerializedBvhMesh[] => {
       index: take(entry.indexBytes),
       indexType: entry.indexType,
       indirect: take(entry.indirectBytes),
+      strategy: entry.strategy,
+      targetLeafSize: entry.targetLeafSize,
     };
   });
 };
@@ -265,6 +344,7 @@ export const hashMeshPositions = (root: Object3D): string => {
 export const restoreSceneBvh = (
     root: Object3D,
     records: readonly SerializedBvhMesh[],
+    stamp?: BvhBuildStamp,
     ): {restored: number, missed: number} => {
   const used = new Set<number>();
   let restored = 0;
@@ -280,7 +360,7 @@ export const restoreSceneBvh = (
       return;
     }
     const record = matchBvhRecord(mesh, records, used);
-    if (record == null) {
+    if (record == null || !stampsMatch(record, stamp)) {
       missed++;
       return;
     }

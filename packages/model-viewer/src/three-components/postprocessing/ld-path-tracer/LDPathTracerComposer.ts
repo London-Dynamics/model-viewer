@@ -253,14 +253,17 @@ export interface PathTracerOptions {
   frameBudget: number;
   multipleImportanceSampling: boolean;
   randomStrategy: 'blue-dither'|'sobol'|'pcg';
+  upscale: boolean;
+  sharpness: number;
   ambientOcclusionPreviewOptions: AmbientOcclusionOptions|null;
 }
 
 export const DEFAULT_PATH_TRACER_OPTIONS: PathTracerOptions = {
-  // Match the vendor demo sidebar: 16 samples, 15 bounces, show from the
-  // first sample. The frame budget below is the value that demo settles on.
+  // Match the upstream comparison page: 16 samples, 15 bounces, one tile
+  // per sample, and the progressive/AO preview holds until sample 5. The
+  // frame budget below is the value that page traces with.
   samples: 16,
-  samplesThreshold: 1,
+  samplesThreshold: 5,
   display: 'after-denoise',
   fadeSeconds: 0.3,
   opacity: 1,
@@ -270,7 +273,7 @@ export const DEFAULT_PATH_TRACER_OPTIONS: PathTracerOptions = {
   bounces: 15,
   renderScale: 1,
   pixelRatio: 0,
-  tiles: new Vector2(3, 3),
+  tiles: new Vector2(1, 1),
   depthOfField: false,
   focalLength: 50,
   fStop: 1.8,
@@ -293,7 +296,11 @@ export const DEFAULT_PATH_TRACER_OPTIONS: PathTracerOptions = {
   // vendor demo settles on for a full-resolution frame.
   frameBudget: 4757192,
   multipleImportanceSampling: true,
-  randomStrategy: 'sobol',
+  // Blue Dither is the 0.0.27 demo sampler. FSR sharpness 1 is that demo's
+  // upscaler, including when the trace is already the drawing-buffer size.
+  randomStrategy: 'blue-dither',
+  upscale: true,
+  sharpness: 1,
   ambientOcclusionPreviewOptions: null,
 };
 
@@ -371,6 +378,10 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     ...DEFAULT_PATH_TRACER_BUILD_OPTIONS,
   };
   private ready = false;
+  // Flags can be on from the start. The first settled trace of a scene is
+  // still uncached; the record is written after that frame, for the next
+  // rebuild. An explicit loadPathTracerCache() marks this true immediately.
+  private cacheRecorded = false;
   private needsSceneUpdate = true;
   private bvhWorker: PathTracerBVHWorker|null = null;
   private bvhWorkerFailed = false;
@@ -532,6 +543,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     this.pathTracer.renderSample();
     this.pathTracer.noteTraceProgress();
     this.presentTrace();
+    this.maybeRecordPathTracerCache();
     if (this.shouldRenderAmbientOcclusionPreview()) {
       this.ambientOcclusionPreviewComposer?.render(_deltaTime);
     }
@@ -576,7 +588,16 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       this.coverageCrop = null;
       this.syncPathTracerCamera();
       this.pathTracer.layout(
-          cssWidth, cssHeight, resolved.width, resolved.height, 0, 0, true);
+          cssWidth,
+          cssHeight,
+          resolved.width,
+          resolved.height,
+          0,
+          0,
+          true,
+          undefined,
+          buffer.x > 0 ? buffer.x : resolved.width,
+          buffer.y > 0 ? buffer.y : resolved.height);
       return;
     }
     const scaleX = resolved.width / buffer.x;
@@ -601,7 +622,9 @@ export class LDPathTracerComposer implements EffectComposerInterface {
           y: visible.y * cssScaleY,
           width: visible.width * cssScaleX,
           height: visible.height * cssScaleY,
-        });
+        },
+        Math.max(1, traced.width),
+        Math.max(1, traced.height));
   }
 
   updateOptions(partial: Partial<PathTracerOptions>) {
@@ -922,10 +945,8 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   private maybeMarkReady() {
-    // tiles are 3x3 by default, so one renderSample() finishes a single tile
-    // and leaves samples at 1/9. A full sample is samples >= 1. Ready tracks
-    // the first completed tile, which is what a host can observe on a heavy
-    // model before nine tile passes have finished.
+    // The default tile grid is 1x1, so the first renderSample() finishes a
+    // whole sample. Ready tracks that first completed tile.
     if (this.ready || this.needsSceneUpdate || this.sceneBuildInFlight ||
         this.pathTracer == null || this.pathTracer.samples <= 0 ||
         this.scene == null) {
@@ -984,6 +1005,8 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     this.pathTracer.multipleImportanceSampling =
         this.options.multipleImportanceSampling;
     this.pathTracer.randomName = this.options.randomStrategy;
+    this.pathTracer.setUpscale(this.options.upscale);
+    this.pathTracer.setSharpness(this.options.sharpness);
     if (reset && this.camera != null) {
       this.pathTracer.setCamera(this.getPathTracerCamera());
     }
@@ -2174,6 +2197,13 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }) {
     const irradianceWas = this.pathTracerCache.flags.enabled.irradiance;
     this.pathTracerCache.setFlags(flags);
+    // Turning a flag on must not compile or restore during the first trace.
+    // If that trace has already settled, record it now; nothing else will
+    // render until the camera moves.
+    if (!this.cacheRecorded) {
+      this.maybeRecordPathTracerCache();
+      return;
+    }
     if (this.session != null) {
       this.pushBvhCache(this.session);
     }
@@ -2189,6 +2219,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     timings: PathTracerCacheTimings,
     lastLoad: PathTracerCacheLoadResult|null,
     fingerprint: PathTracerCacheFingerprint,
+    recorded: boolean,
   } {
     const session = this.session;
     return {
@@ -2215,6 +2246,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       },
       lastLoad: this.pathTracerCache.lastLoad,
       fingerprint: {...this.pathTracerCache.fingerprint},
+      recorded: this.cacheRecorded,
     };
   }
 
@@ -2246,6 +2278,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     const list =
         types == null ? undefined : (Array.isArray(types) ? types : [types]);
     this.pathTracerCache.clear(list);
+    this.cacheRecorded = false;
     const cleared = list ?? (['bvh', 'irradiance', 'materials'] as const);
     if (cleared.includes('bvh') && this.session != null) {
       this.session.setBvhCache(null, this.pathTracerCache.flags.enabled.bvh);
@@ -2262,6 +2295,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       PathTracerCacheType[] {
     const cleared = this.pathTracerCache.invalidate(reason);
     if (reason === 'geometry') {
+      this.cacheRecorded = false;
       this.materialWatch = null;
       this.materialWatchReady = false;
     }
@@ -2312,10 +2346,30 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     };
   }
 
+  private cacheTypesEnabled(): boolean {
+    const enabled = this.pathTracerCache.flags.enabled;
+    return enabled.bvh || enabled.irradiance || enabled.materials;
+  }
+
+  private cachePendingFirstTrace(): boolean {
+    return !this.cacheRecorded && this.cacheTypesEnabled();
+  }
+
+  private maybeRecordPathTracerCache() {
+    if (!this.cachePendingFirstTrace() || this.session == null ||
+        this.scene == null || !this.session.traceSettled) {
+      return;
+    }
+    this.cacheRecorded = true;
+    this.captureBuiltCaches();
+    this.pushBvhCache(this.session);
+  }
+
   private pushBvhCache(session: WebGPUPathTracerSession) {
     const entry = this.pathTracerCache.get('bvh');
-    if (!this.pathTracerCache.flags.enabled.bvh || entry == null) {
-      session.setBvhCache(null, this.pathTracerCache.flags.enabled.bvh);
+    if (this.cachePendingFirstTrace() ||
+        !this.pathTracerCache.flags.enabled.bvh || entry == null) {
+      session.setBvhCache(null, false);
       return;
     }
     session.setBvhCache(
@@ -2327,18 +2381,23 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     if (session == null) {
       return;
     }
-    if (!this.pathTracerCache.flags.enabled.irradiance) {
+    if (this.cachePendingFirstTrace() ||
+        !this.pathTracerCache.flags.enabled.irradiance) {
       session.setIrradianceCache(null, this.irradianceGeneration);
       return;
     }
     this.fitIrradianceBounds();
+    // A grid filled by a short trace is bright on the drawer fronts: hash
+    // slots collide and the early-out shades those faces from the grid
+    // instead of the lights. Keep writing the grid, but do not read it
+    // back into the beauty pass.
     session.setIrradianceCache(
         {
           grid: this.irradianceGrid,
           origin: this.irradianceMeta.origin,
           cellSize: this.irradianceMeta.cellSize,
           minSamples: this.irradianceMeta.minSamples,
-          read: true,
+          read: false,
           write: true,
         },
         this.irradianceGeneration);
@@ -2369,6 +2428,9 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   private applyLoadedCache(applied: readonly PathTracerCacheType[]) {
+    // The host handed us a file. Use it on the rebuild instead of waiting
+    // to record the first trace over the top of it.
+    this.cacheRecorded = true;
     if (applied.includes('bvh')) {
       this.clearGeometryBounds();
       this.markSceneDirty();
@@ -2393,7 +2455,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
 
   private captureBuiltCaches(stamp = true) {
     const started = performance.now();
-    if (this.scene == null) {
+    if (this.scene == null || this.cachePendingFirstTrace()) {
       return;
     }
     if (this.pathTracerCache.flags.enabled.bvh) {

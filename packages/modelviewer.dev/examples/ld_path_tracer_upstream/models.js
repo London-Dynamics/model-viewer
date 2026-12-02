@@ -4,6 +4,20 @@
  */
 export const MODELS = [
   {
+    "name": "Puzzle",
+    "url": "../ld_path_tracer_assets/puzzle.glb",
+    "credit": "London Dynamics puzzle",
+    "stage": null,
+    "envMap": "Montana Angle 1f",
+    "rotation": [0, -0.5235987755982988, 0],
+    "bokehSize": null,
+    "focusDistance": null,
+    "postProcess": false,
+    "format": "glb",
+    "studioCamera": true,
+    "lights": "../ld_path_tracer_assets/montana-angle-1f-lights.json"
+  },
+  {
     "name": "NASA JPL M2020 Rover",
     "url": "https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/nasa-m2020/Perseverance.glb",
     "credit": "Model credit NASA / JPL-Caltech",

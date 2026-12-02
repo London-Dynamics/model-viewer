@@ -20,6 +20,7 @@ import {$needsRender, $onModelLoad, $scene, EffectComposerInterface,} from '../m
 import ModelViewerElementBase from '../model-viewer-base.js';
 import {PathTracerCacheLoadResult} from '../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-store.js';
 import {PathTracerCacheType} from '../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-types.js';
+import {createStudioLightRig, PathTracerLightRig} from '../three-components/postprocessing/ld-path-tracer/studio-light-rig.js';
 import {DEFAULT_PATH_TRACER_BUILD_OPTIONS, DEFAULT_PATH_TRACER_OPTIONS, LDPathTracerComposer, normalizePathTracerDisplay, normalizePathTracerFloorColor, PathTracerBuildOptions, PathTracerOptions, PathTracerPresentedFrame, resolvePathTracerBuildOptions,} from '../three-components/postprocessing/ld-path-tracer/LDPathTracerComposer.js';
 import {Constructor} from '../utilities.js';
 
@@ -34,6 +35,8 @@ const enqueuePathTracerCapture = <T>(task: () => Promise<T>| T): Promise<T> => {
 };
 
 const $pathTracerComposer = Symbol('pathTracerComposer');
+const $pathTracerLightRig = Symbol('pathTracerLightRig');
+const toneMappingBeforeRig = new WeakMap<object, string|null>();
 const PATH_TRACER_BACKEND_CHANGE_EVENT = 'ld-path-tracer-backend-change';
 
 export declare interface LDPathTracerInterface {
@@ -71,11 +74,14 @@ export declare interface LDPathTracerInterface {
   pathTracerFrameBudget: number;
   pathTracerMultipleImportanceSampling: boolean;
   pathTracerRandom: 'blue-dither'|'sobol'|'pcg';
+  pathTracerUpscale: boolean;
+  pathTracerSharpness: number;
   readonly pathTracerRenderedSamples: number;
   readonly pathTracerDenoiseStatus: string;
   readonly isPathTracerReady: boolean;
   getPathTracerComposer(): LDPathTracerComposer|null;
   setPathTracerOptions(options: Partial<PathTracerBuildOptions>): void;
+  setPathTracerLightRig(rig: PathTracerLightRig|null): void;
   getPathTracerOptions(): PathTracerBuildOptions;
   resetPathTracer(): void;
   capturePathTracerFrame(options?: CapturePathTracerFrameOptions):
@@ -238,6 +244,12 @@ export const LDPathTracerMixin = <
     @property({type: String, attribute: 'path-tracer-random'})
     pathTracerRandom = DEFAULT_PATH_TRACER_OPTIONS.randomStrategy;
 
+    @property({type: Boolean, attribute: 'path-tracer-upscale'})
+    pathTracerUpscale = DEFAULT_PATH_TRACER_OPTIONS.upscale;
+
+    @property({type: Number, attribute: 'path-tracer-sharpness'})
+    pathTracerSharpness = DEFAULT_PATH_TRACER_OPTIONS.sharpness;
+
     @property({type: String, attribute: 'path-tracer-cache-url'})
     pathTracerCacheUrl = '';
 
@@ -267,6 +279,9 @@ export const LDPathTracerMixin = <
     pathTracerCacheLoadMaterials = true;
 
     protected[$pathTracerComposer]: EffectComposerInterface|null = null;
+
+    private[$pathTracerLightRig]: ReturnType<typeof createStudioLightRig>|null =
+        null;
     private pathTracerCacheSrc = '';
     private pathTracerCacheLoadedUrl = '';
     private pathTracerBuildOptions: PathTracerBuildOptions = {
@@ -442,6 +457,8 @@ export const LDPathTracerMixin = <
         'pathTracerFrameBudget',
         'pathTracerMultipleImportanceSampling',
         'pathTracerRandom',
+        'pathTracerUpscale',
+        'pathTracerSharpness',
         'ambientOcclusion',
         'aoAlgorithm',
         'aoRadius',
@@ -631,6 +648,9 @@ export const LDPathTracerMixin = <
                 this.pathTracerRandom === 'pcg' ?
             this.pathTracerRandom :
             'blue-dither',
+        upscale: this.pathTracerUpscale,
+        sharpness: clampPathTracerUnit(
+            this.pathTracerSharpness, DEFAULT_PATH_TRACER_OPTIONS.sharpness),
         ambientOcclusionPreviewOptions:
             this.getAmbientOcclusionPreviewOptions(),
       };
@@ -663,6 +683,48 @@ export const LDPathTracerMixin = <
         fileType: options.fileType,
         encoderOptions: options.encoderOptions,
       });
+    }
+
+    setPathTracerLightRig(rig: PathTracerLightRig|null): void {
+      const scene = this[$scene];
+      if (this[$pathTracerLightRig] != null) {
+        scene.remove(this[$pathTracerLightRig]);
+        this[$pathTracerLightRig] = null;
+      }
+      if (rig != null) {
+        const root = createStudioLightRig(rig);
+        scene.add(root);
+        root.updateWorldMatrix(true, true);
+        this[$pathTracerLightRig] = root;
+        if (typeof rig.environmentIntensity === 'number' &&
+            Number.isFinite(rig.environmentIntensity)) {
+          this.setAttribute(
+              'environment-intensity', String(rig.environmentIntensity));
+        }
+        if (typeof rig.exposure === 'number' && Number.isFinite(rig.exposure)) {
+          this.setAttribute('exposure', String(rig.exposure));
+        }
+        if (typeof rig.toneMapping === 'string' && rig.toneMapping.length > 0) {
+          if (!toneMappingBeforeRig.has(this)) {
+            toneMappingBeforeRig.set(this, this.getAttribute('tone-mapping'));
+          }
+          if (this.getAttribute('tone-mapping') !== rig.toneMapping) {
+            this.setAttribute('tone-mapping', rig.toneMapping);
+          }
+        }
+      } else if (toneMappingBeforeRig.has(this)) {
+        const previous = toneMappingBeforeRig.get(this);
+        toneMappingBeforeRig.delete(this);
+        if (previous == null) {
+          this.removeAttribute('tone-mapping');
+        } else {
+          this.setAttribute('tone-mapping', previous);
+        }
+      }
+      if (this[$pathTracerComposer] instanceof LDPathTracerComposer) {
+        this[$pathTracerComposer].markSceneDirty();
+      }
+      (this as any)[$needsRender]();
     }
 
     private isRenderPipeline(effect: unknown): boolean {

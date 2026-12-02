@@ -1038,13 +1038,13 @@
       {
         "name": "tone-mapping",
         "htmlName": "toneMapping",
-        "description": "Selects the function that compresses the HDR rendering to an SDR image on your screen. ACES is a film industry standard that is commonly used, though it has serious color-accuracy problems. AgX is a new and improved tone mapper seeing broad adoption in film and games. Khronos PBR Neutral ('neutral') is a standard function designed specifically for accurate color reproduction in e-commerce. Our current default is neutral, but prior to v4.0 this default was ACES. The deprecated name commerce is an alias for neutral. Other options include NoToneMapping, which disables tone mapping entirely, LinearToneMapping, a simple linear scaling of brightness values, ReinhardToneMapping, a balanced approach for natural-looking HDR images, and CineonToneMapping, which emulates the look of traditional film. Each tone mapper has its use cases, depending on the desired visual outcome and application requirements.",
+        "description": "Selects the function that compresses the HDR rendering to an SDR image on your screen. ACES is a film industry standard that is commonly used, though it has serious color-accuracy problems. AgX is a new and improved tone mapper seeing broad adoption in film and games. Khronos PBR Neutral ('neutral') is a standard function designed specifically for accurate color reproduction in e-commerce. Our current default is neutral, but prior to v4.0 this default was ACES. The deprecated name commerce is an alias for neutral. filmic-high-contrast is Blender's Filmic view with the High Contrast look. Other options include NoToneMapping, which disables tone mapping entirely, LinearToneMapping, a simple linear scaling of brightness values, ReinhardToneMapping, a balanced approach for natural-looking HDR images, and CineonToneMapping, which emulates the look of traditional film. Each tone mapper has its use cases, depending on the desired visual outcome and application requirements.",
         "links": [
           "<a href=\"../examples/lightingandenv/#toneMapping\"><span class='attribute'>tone-mapping</span> example</a>"
         ],
         "default": {
           "default": "neutral",
-          "options": "neutral, aces, agx, reinhard, cineon, linear, none"
+          "options": "neutral, aces, agx, filmic-high-contrast, reinhard, cineon, linear, none"
         }
       },
       {
@@ -2694,7 +2694,7 @@
       {
         "name": "path-tracer-cache-bvh",
         "htmlName": "pathTracerCacheBvh",
-        "description": "Enable the BVH cache. Geometry only: a camera move, a material edit, and an environment change keep it. A <span class=\"attribute\">src</span> change drops it.",
+        "description": "Enable the BVH cache. The first trace of a scene stays uncached; the tree is recorded after that trace settles and is reused on the next rebuild. Geometry only: a camera move, a material edit, and an environment change keep it. A <span class=\"attribute\">src</span> change drops it.",
         "links": [
           "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
         ],
@@ -2706,7 +2706,7 @@
       {
         "name": "path-tracer-cache-irradiance",
         "htmlName": "pathTracerCacheIrradiance",
-        "description": "Enable the world-space irradiance cache. It is reused across camera moves. It is cleared when geometry, a material swap, or the HDRI/lights change. A pure colour or emissive adjust keeps it, because the cache stores lighting with albedo divided out.",
+        "description": "Enable the world-space irradiance cache. Like the other cache types, it is recorded after the first trace settles rather than compiled into that trace. It is reused across camera moves. It is cleared when geometry, a material swap, or the HDRI/lights change. A pure colour or emissive adjust keeps it, because the cache stores lighting with albedo divided out.",
         "links": [
           "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
         ],
@@ -2718,7 +2718,7 @@
       {
         "name": "path-tracer-cache-materials",
         "htmlName": "pathTracerCacheMaterials",
-        "description": "Enable the material-parameter cache. A material swap or a colour/property adjust clears it. Geometry-only and environment changes keep it.",
+        "description": "Enable the material-parameter cache. It is recorded after the first trace settles. A material swap or a colour/property adjust clears it. Geometry-only and environment changes keep it.",
         "links": [
           "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
         ],
@@ -2768,7 +2768,7 @@
       {
         "name": "isPathTracerReady",
         "htmlName": "isPathTracerReady",
-        "description": "Read-only. True after the BVH build and the first traced tile. With the default 3\u00d73 tile grid, <code>pathTracerRenderedSamples</code> is about 1/9 at that moment, not a whole sample. Becomes false when the model or scene contents change, when BVH build options change, and while path tracing is disabled. Camera motion restarts accumulation and does not clear this flag.",
+        "description": "Read-only. True after the BVH build and the first traced tile. With the default 1\u00d71 tile grid, <code>pathTracerRenderedSamples</code> is a whole sample at that moment. Becomes false when the model or scene contents change, when BVH build options change, and while path tracing is disabled. Camera motion restarts accumulation and does not clear this flag.",
         "default": {
           "default": "false",
           "options": "true, false"
@@ -2793,6 +2793,14 @@
         "description": "Returns the current BVH build options: <code>{ strategy, maxLeafTris }</code>.",
         "links": [
           "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
+        ]
+      },
+      {
+        "name": "setPathTracerLightRig(rig)",
+        "htmlName": "setPathTracerLightRig",
+        "description": "Replaces the path tracer's rect area lights and bounce cards. <code>rig.lights</code> entries carry <code>color</code>, <code>width</code>, <code>height</code>, <code>intensity</code> in nits, <code>position</code>, and <code>xAxis</code>/<code>yAxis</code>/<code>zAxis</code> in three.js Y-up space. The light emits along <code>-zAxis</code>, the same direction as a three.js rect area light. <code>rig.surfaces</code> are meshes from the lighting file, such as the white floor that fills the shadow under the product. When <code>environmentIntensity</code> or <code>exposure</code> is a number, that attribute is set too. A <code>toneMapping</code> string such as <code>filmic-high-contrast</code> sets <span class=\"attribute\">tone-mapping</span> and is restored when the rig is removed. Pass <code>null</code> to remove the rig. Template files are written by <code>export_studio_lights.py</code>; area lights and bounce cards in that file are not also baked into the HDR.",
+        "links": [
+          "<a href=\"../examples/ld_path_tracer_compare/#pair\">Related examples</a>"
         ]
       },
       {
@@ -2855,7 +2863,7 @@
       {
         "name": "path-tracer-ready",
         "htmlName": "pathTracerReady",
-        "description": "Fired once on <span class=\"attribute\">&lt;model-viewer&gt;</span> after the BVH build, when the first tile of a frame has been traced. <code>event.detail.samples</code> is the path tracer's sample count then. The default tile grid is 3\u00d73, and each <code>renderSample()</code> traces one tile, so the first event usually carries about 1/9 rather than a finished sample. It does not wait for <span class=\"attribute\">path-tracer-samples</span> or <span class=\"attribute\">path-tracer-samples-threshold</span>. The event fires again only after the model changes or BVH options change, once the new build has traced a tile. Camera moves, including orbit changes, restart accumulation (the count can fall back to one tile) and do not fire the event again. The default interaction-prompt wiggle does not orbit the camera while path tracing is on, so that hint does not keep resetting the count. <span class=\"attribute\">ld-path-tracer-backend-change</span> still fires when the backend is registered and can happen while the BVH build is running. BVH construction runs in <code>path-tracer-bvh.worker.js</code> (one worker). A cross-origin script is fetched and started from a blob URL when the host sends Access-Control-Allow-Origin. Geometry merging stays on the main thread. If the worker cannot be loaded, the build falls back to the main thread. <code>event.detail.width</code> and <code>event.detail.height</code> are the tracer target size in pixels. The same size is on <span class=\"attribute\">render-scale</span> as <code>detail.tracedWidth</code> and <code>detail.tracedHeight</code> (these match <code>pixelWidth</code>/<code>pixelHeight</code> when path tracing is off or still at the screen buffer).",
+        "description": "Fired once on <span class=\"attribute\">&lt;model-viewer&gt;</span> after the BVH build, when the first tile of a frame has been traced. <code>event.detail.samples</code> is the path tracer's sample count then. The default tile grid is 1\u00d71, so each <code>renderSample()</code> traces a whole sample and the first event carries that sample. It does not wait for <span class=\"attribute\">path-tracer-samples</span> or <span class=\"attribute\">path-tracer-samples-threshold</span>. The event fires again only after the model changes or BVH options change, once the new build has traced a tile. Camera moves, including orbit changes, restart accumulation (the count can fall back to one tile) and do not fire the event again. The default interaction-prompt wiggle does not orbit the camera while path tracing is on, so that hint does not keep resetting the count. <span class=\"attribute\">ld-path-tracer-backend-change</span> still fires when the backend is registered and can happen while the BVH build is running. BVH construction runs in <code>path-tracer-bvh.worker.js</code> (one worker). A cross-origin script is fetched and started from a blob URL when the host sends Access-Control-Allow-Origin. Geometry merging stays on the main thread. If the worker cannot be loaded, the build falls back to the main thread. <code>event.detail.width</code> and <code>event.detail.height</code> are the tracer target size in pixels. The same size is on <span class=\"attribute\">render-scale</span> as <code>detail.tracedWidth</code> and <code>detail.tracedHeight</code> (these match <code>pixelWidth</code>/<code>pixelHeight</code> when path tracing is off or still at the screen buffer).",
         "links": [
           "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
         ]
