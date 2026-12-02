@@ -175,6 +175,15 @@ export function isRoomWallShellNode(name: string | undefined): boolean {
   );
 }
 
+/**
+ * Outer (perimeter) wall shell: a `walls` group or any `wall_*` node. Inner
+ * wall shells (`innerWalls`, `innerWall_*`, cutaway) are not included.
+ */
+export function isRoomPerimeterWallShellNode(name: string | undefined): boolean {
+  const n = (name || '').toLowerCase();
+  return n === 'walls' || n.startsWith('wall_');
+}
+
 const INNER_WALL_PART =
   /^(?:innerWall_(\d+)_(left|right|top|cap_start|cap_end|reveal)|inner(?:Skirting|Panelling)_(\d+)_(left|right))$/i;
 

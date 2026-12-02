@@ -151,9 +151,33 @@
         }
       },
       {
+        "name": "environmentCacheSize",
+        "htmlName": "environmentCacheSize",
+        "description": "This static, writable property sets how many released <span class='attribute'>environment-model</span> GLBs stay decoded. A model that a <span class='attribute'>&lt;model-viewer&gt;</span> is still showing is never evicted and does not count toward this limit. The cache is separate from <span class='attribute'>modelCacheSize</span>. The count is models, not bytes. When a model is evicted, its geometries, materials, and textures are disposed, including textures that were shared with the removed copy once nothing else references them. The default keeps one unused environment model so a desktop viewer can switch back without fetching it again. Set <code>0</code> on memory-limited clients so the previous environment model's GPU resources are released as soon as it is replaced.",
+        "default": {
+          "default": "1",
+          "options": "any integer >= 0"
+        },
+        "links": [
+          "<a href=\"../examples/ld_environment/#environment-model\">Environment model example</a>"
+        ]
+      },
+      {
+        "name": "environmentImageCacheSize",
+        "htmlName": "environmentImageCacheSize",
+        "description": "This static, writable property sets how many unused <span class='attribute'>environment-image</span> and <span class='attribute'>skybox-image</span> textures stay decoded. An image a viewer is still showing is never evicted and does not count toward this limit. The default is 0, so replacing an image disposes the previous texture, the PMREM reflection target Three.js generated from it, and a background cube map generated from a skybox. Switching back loads the image again; the browser HTTP cache makes that fetch cheap. Generated <code>neutral</code> and <code>legacy</code> lighting is not part of this cache. The whole cache is still disposed when the renderer is torn down.",
+        "default": {
+          "default": "0",
+          "options": "any integer >= 0"
+        },
+        "links": [
+          "<a href=\"../examples/ld_environment/#environment-model\">Environment model example</a>"
+        ]
+      },
+      {
         "name": "modelCacheSize",
         "htmlName": "modelCacheSize",
-        "description": "This static, writable property sets <span class='attribute'>&lt;model-viewer&gt;</span>'s internal glTF model cache size, controlling number of individual product <span class='attribute'>src</span> models that should be cached. Note that any number of models may be cached at a given time. This number sets the maximum number of unused product models that can be cached even if they are not being used by a <span class='attribute'>&lt;model-viewer&gt;</span> element in the document. Environment models loaded with <span class='attribute'>environment-model</span> use a separate cache: they do not count toward this limit, and loading a product src does not evict an environment model that is in use. Note also that the cache size is measured in number of glTF models, not bytes! This is important to keep in mind, since any two models may have wildly different byte sizes.",
+        "description": "This static, writable property sets <span class='attribute'>&lt;model-viewer&gt;</span>'s internal glTF model cache size, controlling number of individual product <span class='attribute'>src</span> models that should be cached. Note that any number of models may be cached at a given time. This number sets the maximum number of unused product models that can be cached even if they are not being used by a <span class='attribute'>&lt;model-viewer&gt;</span> element in the document. Environment models loaded with <span class='attribute'>environment-model</span> use <span class='attribute'>environmentCacheSize</span> instead: they do not count toward this limit, and loading a product src does not evict an environment model that is in use. Note also that the cache size is measured in number of glTF models, not bytes! This is important to keep in mind, since any two models may have wildly different byte sizes.",
         "default": {
           "default": "5",
           "options": "any integer >= 0"
@@ -701,6 +725,78 @@
         "default": {
           "default": "false",
           "options": "true, false"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-right",
+        "htmlName": "viewportGizmoLabelRight",
+        "description": "Text shown on the right face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "RIGHT",
+          "options": "any text"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-top",
+        "htmlName": "viewportGizmoLabelTop",
+        "description": "Text shown on the top face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "TOP",
+          "options": "any text"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-front",
+        "htmlName": "viewportGizmoLabelFront",
+        "description": "Text shown on the front face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "FRONT",
+          "options": "any text"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-left",
+        "htmlName": "viewportGizmoLabelLeft",
+        "description": "Text shown on the left face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "LEFT",
+          "options": "any text"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-bottom",
+        "htmlName": "viewportGizmoLabelBottom",
+        "description": "Text shown on the bottom face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "BOTTOM",
+          "options": "any text"
+        }
+      },
+      {
+        "name": "viewport-gizmo-label-back",
+        "htmlName": "viewportGizmoLabelBack",
+        "description": "Text shown on the back face of the viewport gizmo. Use with <span class=\"attribute\">viewport-gizmo</span>. An empty value uses the default. Long labels make the text of all faces smaller.",
+        "links": [
+          "<a href=\"../examples/ld_camera/#viewport-gizmo-labels\">Viewport gizmo labels</a>"
+        ],
+        "default": {
+          "default": "BACK",
+          "options": "any text"
         }
       }
     ],
@@ -1872,7 +1968,7 @@
       {
         "name": "applyMaterialSwaps(swaps, options?)",
         "htmlName": "applyMaterialSwaps",
-        "description": "Applies Puzzle material swaps on the loaded model without a server rebuild or a <span class='attribute'>src</span> change. <b>swaps</b> is the full ordered list for the current selection. Each entry is <code>{ url, targets?, targetPatterns?, key? }</code>. <b>targets</b> are exact glTF mesh names (<code>meshes[].name</code>, not three.js object names). <b>targetPatterns</b> use Puzzle's prefix rule: a trailing <code>*</code> matches mesh names that start with the prefix. Every primitive of each matched mesh is pointed at the material file's first material. Later entries win when they name the same mesh. Meshes left out of the list are left as they are; there is no unset. One owned material is kept per <b>key</b> (default <b>url</b>) and reused, and only shader-define changes mark it for recompile. The owned material is registered on <code>model</code> under the material file's name, so <code>getMaterialByName</code> and material adjust keep working. On <b>quality: 'mobile'</b> the loader tries <code>name@mobile.glb</code> and falls back to <b>url</b>. The default quality follows the <code>IS_MOBILE</code> user-agent check; pass <b>quality</b> when Agora's Puzzle quality is different. Resolves with <code>{ applied, missingTargets, warnings, quality }</code>. A load or validation failure rejects with <code>MaterialSwapError</code> and leaves the scene unchanged.",
+        "description": "Applies Puzzle material swaps on the loaded model without a server rebuild or a <span class='attribute'>src</span> change. <b>swaps</b> is the full ordered list for the current selection. Each entry is <code>{ url, targets?, targetPatterns?, key? }</code>. <b>targets</b> are exact glTF mesh names (<code>meshes[].name</code>, not three.js object names). <b>targetPatterns</b> use Puzzle's prefix rule: a trailing <code>*</code> matches mesh names that start with the prefix. Every primitive of each matched mesh is pointed at the material file's first material. Later entries win when they name the same mesh. Meshes left out of the list are left as they are; there is no unset. One owned material is kept per <b>key</b> (default <b>url</b>) and reused, and only shader-define changes mark it for recompile. The owned material is registered on <code>model</code> under the material file's name, so <code>getMaterialByName</code> and material adjust keep working. On <b>quality: 'mobile'</b> the loader tries <code>name@mobile.glb</code> and falls back to <b>url</b>. The default quality follows the <code>IS_MOBILE</code> user-agent check; pass <b>quality</b> when Agora's Puzzle quality is different. Resolves with <code>{ applied, failed, missingTargets, warnings, quality }</code>. <b>applied</b> contains successfully swapped materials; <b>failed</b> contains materials that could not load (404, timeout, or invalid GLB), each with <code>{ key, url, reason }</code>. Failed materials are skipped with console warnings; successful materials are still applied. If at least one material succeeds, the promise resolves with partial results. If all materials fail, the promise rejects with <code>MaterialSwapError</code>. Each material has a 10-second fetch timeout. A validation failure or caller abort rejects and leaves the scene unchanged.",
         "links": [
           "<a href=\"../examples/ld_material_swap/#shared-material\">Shared material swap</a>"
         ]
@@ -2030,9 +2126,10 @@
       {
         "name": "addGridShapeLines(paths, options?)",
         "htmlName": "addGridShapeLines",
-        "description": "Adds one or more custom line paths on top of the measurement grid and returns an id that can be used to remove them later. The optional options object supports: id (string, custom identifier), color (CSS color string or number), thickness (number, world-space line thickness), and coordinate ([x, z] offset in the current measurement unit). Strokes in one call that share an endpoint (within 1e-6) and the same thickness are joined. Two strokes become one polyline with a mitered corner. A loop of joined strokes is drawn closed. Three or more strokes at one point keep their ends and get a filled joint. A different thickness, another call, or a crossing that is not a shared point stays separate. The Grid shape lines example draws its square as four open sides that join this way.",
+        "description": "Adds one or more custom line paths on top of the measurement grid and returns an id that can be used to remove them later. The optional options object supports: id (string, custom identifier), color (CSS color string or number), thickness (number, world-space line thickness), and coordinate ([x, z] offset in the current measurement unit). A stroke may set geometry. Omitted, or { type: \"line\" }, draws points as a straight polyline. { type: \"arc\", bulge } draws a circular arc from the first point to the last. bulge is tan(sweep / 4). A positive bulge bends to the left of the first point toward the last, where left is (-dy, dx). { type: \"bezier\", controlStart, controlEnd } draws one cubic. controlStart and controlEnd are absolute plan points. The viewer samples an arc at about 15 degrees per segment (4 to 24 segments) and a bezier at 16 steps. Strokes in one call that share an endpoint (within 1e-6) and the same thickness are joined. Two strokes become one polyline with a mitered corner. A loop of joined strokes is drawn closed. Three or more strokes at one point keep their ends and get a filled joint. A different thickness, another call, or a crossing that is not a shared point stays separate. The Grid shape lines example draws its square as four open sides that join this way. The Grid shape thickness and curves example draws three straight lines, three arcs, and three bezier S curves at thickness 0.02, 0.06, and 0.12.",
         "links": [
-          "<a href=\"../examples/ld_measure/#grid-shapes\">Related examples</a>"
+          "<a href=\"../examples/ld_measure/#grid-shapes\">Related examples</a>",
+          "<a href=\"../examples/ld_measure/#grid-shapes-curves\">Thickness and curves</a>"
         ]
       },
       {
@@ -2229,7 +2326,7 @@
       {
         "name": "walls",
         "htmlName": "walls",
-        "description": "When <span class=\"attribute\">src-is-room</span> is true, controls visibility of base-model wall shell nodes: a group named <code>walls</code> (case-insensitive) or any object whose name starts with <code>wall_</code>. Also hides or shows placed objects whose <code>userData.attachedWallName</code> matches that wall (combined with camera backface rules when <span class=\"attribute\">walls</span> is true). No effect when src-is-room is false. Defaults to false (Lit boolean).",
+        "description": "When <span class=\"attribute\">src-is-room</span> is true, controls visibility of base-model wall shell nodes: a group named <code>walls</code> (case-insensitive) or any object whose name starts with <code>wall_</code>. Also hides or shows placed objects whose <code>userData.attachedWallName</code> matches that wall (combined with camera backface rules when <span class=\"attribute\">walls</span> is true). Also hides inner wall meshes (<code>innerWall_*</code>); use <span class=\"attribute\">wall-mode</span> to hide only the outer walls and <span class=\"attribute\">inner-wall-mode</span> to change how inner walls are drawn. No effect when src-is-room is false. Defaults to false (Lit boolean).",
         "links": [
           "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>",
           "<a href=\"../examples/ld_measure/#room-measure-grid\">Room measure + grid</a>"
@@ -2255,13 +2352,25 @@
       {
         "name": "innerWallMode",
         "htmlName": "inner-wall-mode",
-        "description": "When <span class=\"attribute\">src-is-room</span> is true, sets how internal wall meshes are drawn. Matches <code>innerWall_&lt;n&gt;_left</code>, <code>_right</code>, <code>_top</code>, <code>_cap_start</code>, <code>_cap_end</code>, <code>_reveal</code>, and <code>innerSkirting_</code> / <code>innerPanelling_</code> on a side. <code>solid</code> keeps the authored materials and hides <code>innerWallCutaway_*</code>. <code>transparent</code> draws the full-height meshes translucent from one shared glass material per authored material, independent of the camera, and hides the cutaway. <code>cutaway</code> hides the full-height set and shows the cutaway meshes with their authored materials. <code>hidden</code> hides both. Placed objects snapped to a full-height inner wall are hidden in <code>cutaway</code> and <code>hidden</code>, and shown again in <code>solid</code> and <code>transparent</code>, without being removed. Perimeter <code>wall_*</code> meshes are not affected. Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
+        "description": "When <span class=\"attribute\">src-is-room</span> is true, sets how internal wall meshes are drawn. Matches <code>innerWall_&lt;n&gt;_left</code>, <code>_right</code>, <code>_top</code>, <code>_cap_start</code>, <code>_cap_end</code>, <code>_reveal</code>, and <code>innerSkirting_</code> / <code>innerPanelling_</code> on a side. <code>solid</code> keeps the authored materials and hides <code>innerWallCutaway_*</code>. <code>transparent</code> draws the full-height meshes translucent from one shared glass material per authored material, independent of the camera, and hides the cutaway. <code>cutaway</code> hides the full-height set and shows the cutaway meshes with their authored materials. <code>hidden</code> hides both. Placed objects snapped to a full-height inner wall are hidden in <code>cutaway</code> and <code>hidden</code>, and shown again in <code>solid</code> and <code>transparent</code>, without being removed. Perimeter <code>wall_*</code> meshes are not affected (see <span class=\"attribute\">wall-mode</span>). Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
         "links": [
           "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>"
         ],
         "default": {
           "default": "solid",
           "options": "solid, transparent, cutaway, hidden"
+        }
+      },
+      {
+        "name": "wallMode",
+        "htmlName": "wall-mode",
+        "description": "When <span class=\"attribute\">src-is-room</span> and <span class=\"attribute\">walls</span> are true, sets whether the outer (perimeter) walls are drawn: a group named <code>walls</code> or any object whose name starts with <code>wall_</code>. <code>solid</code> shows them. <code>hidden</code> hides them, together with their <code>skirting_&lt;n&gt;</code> and the placed objects snapped to them (<code>userData.attachedWallName</code>); those objects stay in the scene and show again in <code>solid</code>. Inner walls are not affected; use <span class=\"attribute\">inner-wall-mode</span> for them. When <span class=\"attribute\">walls</span> is false, all walls are hidden and this attribute makes no difference. Any other value behaves as <code>solid</code>. No effect when src-is-room is false.",
+        "links": [
+          "<a href=\"../examples/ld_modular/#room-surface-snap\">Room surface snap</a>"
+        ],
+        "default": {
+          "default": "solid",
+          "options": "solid, hidden"
         }
       }
     ],

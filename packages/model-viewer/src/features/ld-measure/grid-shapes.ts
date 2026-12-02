@@ -1,55 +1,35 @@
-import {
-  BufferGeometry,
-  Float32BufferAttribute,
-  Mesh,
-  MeshBasicMaterial,
-  Object3D,
-  Vector2,
-} from 'three';
+import type {GridShapeLine} from '@london-dynamics/types/space';
+import {BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, Object3D, Vector2,} from 'three';
+
+export type{GridShapeLine};
 
 type GridShapeDeps = {
-  sceneSymbol: symbol;
-  gridContainerSymbol: symbol;
-  needsRenderSymbol: symbol;
+  sceneSymbol: symbol; gridContainerSymbol: symbol; needsRenderSymbol: symbol;
   createGrid: () => void;
   getGridTargetObject: () => Object3D | null;
 };
 
 const GRID_SHAPES_CONTAINER_NAME = 'ld-grid-shapes';
 const DEFAULT_GRID_SHAPE_THICKNESS = 0.025;
-
-/**
- * One floor-grid stroke. Plan [x, y] is world [x, z].
- * Matches `@london-dynamics/types` `GridShapeLine` without importing that package.
- */
-export type GridShapeLine = {
-  points: Array<[number, number]>;
-  /** Width in meters. Omitted strokes use the call's thickness. */
-  thickness?: number;
-  /**
-   * Join the last point to the first.
-   * Omitted keeps the legacy rule: close when there are more than two points.
-   */
-  closed?: boolean;
-};
+/** One arc segment is about 15 degrees. */
+const ARC_SEGMENT_RADIANS = Math.PI / 12;
+const ARC_MIN_SEGMENTS = 4;
+const ARC_MAX_SEGMENTS = 24;
+const BEZIER_STEPS = 16;
+/** Stay short of a full turn so the radius stays finite. */
+const MAX_ARC_SWEEP = Math.PI * 2 * (359 / 360);
 
 export type GridShapePaths =
-  | GridShapeLine[]
-  | Array<Array<[number, number]>>
-  | Array<[number, number]>;
+    |GridShapeLine[]|Array<Array<[number, number]>>|Array<[number, number]>;
 
 export type ResolvedGridShapeStroke = {
-  points: Array<[number, number]>;
-  thickness: number;
-  closed: boolean;
+  points: Array<[number, number]>; thickness: number; closed: boolean;
 };
 
-function isCoordinate(value: unknown): value is [number, number] {
+function isCoordinate(value: unknown): value is[number, number] {
   return (
-    Array.isArray(value) &&
-    typeof value[0] === 'number' &&
-    typeof value[1] === 'number'
-  );
+      Array.isArray(value) && typeof value[0] === 'number' &&
+      typeof value[1] === 'number');
 }
 
 function isGridShapeLine(value: unknown): value is GridShapeLine {
@@ -64,25 +44,116 @@ export function gridShapePathIsClosed(path: Array<[number, number]>): boolean {
   return path.length > 2;
 }
 
+function clampBulge(bulge: number): number {
+  const max = Math.tan(MAX_ARC_SWEEP / 4);
+  return Math.min(max, Math.max(-max, bulge));
+}
+
+/**
+ * Circular bulge from `start` to `end`. `bulge` is tan(sweep / 4).
+ * A positive bulge bends left of start→end. Returns null for a straight line.
+ */
+function sampleArc(
+    start: [number, number], end: [number, number], bulge: number):
+    Array<[number, number]>|null {
+  if (bulge === 0 || !Number.isFinite(bulge)) {
+    return null;
+  }
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-12) {
+    return null;
+  }
+
+  const clamped = clampBulge(bulge);
+  const radius = (chord * (1 + clamped * clamped)) / (4 * Math.abs(clamped));
+  const nx = -dy / chord;
+  const ny = dx / chord;
+  const along = -((chord / 2) * (1 - clamped * clamped)) / (2 * clamped);
+  const centerX = (start[0] + end[0]) / 2 + nx * along;
+  const centerY = (start[1] + end[1]) / 2 + ny * along;
+  const startAngle = Math.atan2(start[1] - centerY, start[0] - centerX);
+  const sweep = -4 * Math.atan(clamped);
+  const segments = Math.min(
+      ARC_MAX_SEGMENTS,
+      Math.max(
+          ARC_MIN_SEGMENTS, Math.round(Math.abs(sweep) / ARC_SEGMENT_RADIANS)));
+
+  const points: Array<[number, number]> = [];
+  for (let step = 0; step <= segments; step++) {
+    const angle = startAngle + sweep * (step / segments);
+    points.push([
+      centerX + Math.cos(angle) * radius,
+      centerY + Math.sin(angle) * radius,
+    ]);
+  }
+  points[0] = [start[0], start[1]];
+  points[points.length - 1] = [end[0], end[1]];
+  return points;
+}
+
+/** Cubic from `start` through the two controls to `end`. 16 steps. */
+function sampleBezier(
+    start: [number, number],
+    end: [number, number],
+    controlStart: [number, number],
+    controlEnd: [number, number]): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
+  for (let step = 0; step <= BEZIER_STEPS; step++) {
+    const t = step / BEZIER_STEPS;
+    const u = 1 - t;
+    points.push([
+      u * u * u * start[0] + 3 * u * u * t * controlStart[0] +
+          3 * u * t * t * controlEnd[0] + t * t * t * end[0],
+      u * u * u * start[1] + 3 * u * u * t * controlStart[1] +
+          3 * u * t * t * controlEnd[1] + t * t * t * end[1],
+    ]);
+  }
+  points[0] = [start[0], start[1]];
+  points[points.length - 1] = [end[0], end[1]];
+  return points;
+}
+
+/**
+ * Samples arc and bezier geometry into plan points.
+ * The curve runs from the first point to the last. A line, a missing
+ * geometry, or fewer than two points keeps the original points.
+ */
+function strokeCurvePoints(stroke: GridShapeLine): Array<[number, number]> {
+  const points = stroke.points;
+  const geometry = stroke.geometry;
+  if (geometry == null || geometry.type === 'line' || points.length < 2) {
+    return points;
+  }
+  const start = points[0];
+  const end = points[points.length - 1];
+  if (geometry.type === 'arc') {
+    return sampleArc(start, end, geometry.bulge) ?? points;
+  }
+  return sampleBezier(start, end, geometry.controlStart, geometry.controlEnd);
+}
+
 /**
  * Normalises a legacy path list or a stroke list into strokes that share one
  * bounding-box centre. An empty list throws, matching `addGridShapeLines`.
  */
 export function resolveGridShapeStrokes(
-  paths: GridShapePaths,
-  fallbackThickness = DEFAULT_GRID_SHAPE_THICKNESS
-): {strokes: ResolvedGridShapeStroke[]; center: [number, number]} {
+    paths: GridShapePaths, fallbackThickness = DEFAULT_GRID_SHAPE_THICKNESS):
+    {strokes: ResolvedGridShapeStroke[]; center: [number, number]} {
   if (!paths.length) {
     throw new Error('addGridShapeLines requires at least one path');
   }
 
   let strokes: ResolvedGridShapeStroke[];
   if (isGridShapeLine(paths[0])) {
-    strokes = (paths as GridShapeLine[]).map((stroke) => ({
-      points: stroke.points,
-      thickness: stroke.thickness ?? fallbackThickness,
-      closed: stroke.closed ?? gridShapePathIsClosed(stroke.points),
-    }));
+    strokes = (paths as GridShapeLine[])
+                  .map((stroke) => ({
+                         points: strokeCurvePoints(stroke),
+                         thickness: stroke.thickness ?? fallbackThickness,
+                         closed: stroke.closed ??
+                             gridShapePathIsClosed(stroke.points),
+                       }));
   } else if (isCoordinate(paths[0])) {
     const path = paths as Array<[number, number]>;
     strokes = [
@@ -93,11 +164,12 @@ export function resolveGridShapeStrokes(
       },
     ];
   } else {
-    strokes = (paths as Array<Array<[number, number]>>).map((path) => ({
-      points: path,
-      thickness: fallbackThickness,
-      closed: gridShapePathIsClosed(path),
-    }));
+    strokes = (paths as Array<Array<[number, number]>>)
+                  .map((path) => ({
+                         points: path,
+                         thickness: fallbackThickness,
+                         closed: gridShapePathIsClosed(path),
+                       }));
   }
 
   let minX = Infinity;
@@ -113,9 +185,9 @@ export function resolveGridShapeStrokes(
     }
   }
   const centerX =
-    Number.isFinite(minX) && Number.isFinite(maxX) ? (minX + maxX) / 2 : 0;
+      Number.isFinite(minX) && Number.isFinite(maxX) ? (minX + maxX) / 2 : 0;
   const centerZ =
-    Number.isFinite(minZ) && Number.isFinite(maxZ) ? (minZ + maxZ) / 2 : 0;
+      Number.isFinite(minZ) && Number.isFinite(maxZ) ? (minZ + maxZ) / 2 : 0;
 
   return {strokes, center: [centerX, centerZ]};
 }
@@ -123,8 +195,7 @@ export function resolveGridShapeStrokes(
 const ENDPOINT_EPSILON = 1e-6;
 
 export type GridShapeJoint = {
-  center: [number, number];
-  thickness: number;
+  center: [number, number]; thickness: number;
 };
 
 type StrokeEnd = {
@@ -135,8 +206,7 @@ type StrokeEnd = {
 };
 
 type ChainItem = {
-  index: number;
-  reversed: boolean;
+  index: number; reversed: boolean;
 };
 
 function pointsMatch(a: [number, number], b: [number, number]): boolean {
@@ -153,10 +223,8 @@ function endKey(end: StrokeEnd): string {
   return `${end.strokeIndex}:${end.end}`;
 }
 
-function orientedPoints(
-  points: Array<[number, number]>,
-  reversed: boolean
-): Array<[number, number]> {
+function orientedPoints(points: Array<[number, number]>, reversed: boolean):
+    Array<[number, number]> {
   const copy = points.map((point) => [point[0], point[1]] as [number, number]);
   if (reversed) {
     copy.reverse();
@@ -173,20 +241,18 @@ function polylineVertexCount(points: Array<[number, number]>): number {
       vertices.push(point);
     }
   }
-  if (
-    vertices.length > 1 &&
-    pointsMatch(vertices[0], vertices[vertices.length - 1])
-  ) {
+  if (vertices.length > 1 &&
+      pointsMatch(vertices[0], vertices[vertices.length - 1])) {
     vertices.pop();
   }
   return vertices.length;
 }
 
-function chainStartEnd(item: ChainItem): 0 | 1 {
+function chainStartEnd(item: ChainItem): 0|1 {
   return item.reversed ? 1 : 0;
 }
 
-function chainFinishEnd(item: ChainItem): 0 | 1 {
+function chainFinishEnd(item: ChainItem): 0|1 {
   return item.reversed ? 0 : 1;
 }
 
@@ -197,9 +263,8 @@ function chainFinishEnd(item: ChainItem): 0 | 1 {
  * separate and record a joint disc. A stroke is not closed only because
  * its own ends meet.
  */
-export function joinCoincidentGridStrokes(
-  strokes: ResolvedGridShapeStroke[]
-): {strokes: ResolvedGridShapeStroke[]; joints: GridShapeJoint[]} {
+export function joinCoincidentGridStrokes(strokes: ResolvedGridShapeStroke[]):
+    {strokes: ResolvedGridShapeStroke[]; joints: GridShapeJoint[]} {
   const endpoints: StrokeEnd[] = [];
   for (let i = 0; i < strokes.length; i++) {
     const stroke = strokes[i];
@@ -230,23 +295,18 @@ export function joinCoincidentGridStrokes(
       }
       const seed = endpoints[i];
       const other = endpoints[j];
-      if (
-        !sameThickness(
-          strokes[seed.strokeIndex].thickness,
-          strokes[other.strokeIndex].thickness
-        ) ||
-        !pointsMatch(seed.point, other.point)
-      ) {
+      if (!sameThickness(
+              strokes[seed.strokeIndex].thickness,
+              strokes[other.strokeIndex].thickness) ||
+          !pointsMatch(seed.point, other.point)) {
         continue;
       }
       cluster.push(other);
       consumed[j] = true;
     }
 
-    if (
-      cluster.length === 2 &&
-      cluster[0].strokeIndex !== cluster[1].strokeIndex
-    ) {
+    if (cluster.length === 2 &&
+        cluster[0].strokeIndex !== cluster[1].strokeIndex) {
       links.set(endKey(cluster[0]), cluster[1]);
       links.set(endKey(cluster[1]), cluster[0]);
     } else if (cluster.length >= 3) {
@@ -335,9 +395,7 @@ export function joinCoincidentGridStrokes(
 }
 
 function getOrCreateGridRootContainer(
-  host: any,
-  deps: GridShapeDeps
-): Object3D {
+    host: any, deps: GridShapeDeps): Object3D {
   const target = deps.getGridTargetObject();
   if (!target) {
     throw new Error('Target object not found for grid shape lines');
@@ -368,13 +426,10 @@ function getOrCreateGridRootContainer(
 }
 
 function getOrCreateGridShapesContainer(
-  host: any,
-  deps: GridShapeDeps
-): Object3D {
+    host: any, deps: GridShapeDeps): Object3D {
   const gridContainer = getOrCreateGridRootContainer(host, deps);
   let shapesContainer = gridContainer.children.find(
-    (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME
-  );
+      (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME);
 
   if (!shapesContainer) {
     shapesContainer = new Object3D();
@@ -387,18 +442,16 @@ function getOrCreateGridShapesContainer(
 }
 
 export function setGridShapesVisible(
-  host: any,
-  deps: Pick<GridShapeDeps, 'gridContainerSymbol' | 'needsRenderSymbol'>,
-  visible: boolean
-) {
+    host: any,
+    deps: Pick<GridShapeDeps, 'gridContainerSymbol'|'needsRenderSymbol'>,
+    visible: boolean) {
   const gridContainer = host[deps.gridContainerSymbol];
   if (!gridContainer) {
     return;
   }
 
   const shapesContainer = gridContainer.children.find(
-    (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME
-  );
+      (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME);
   if (!shapesContainer) {
     return;
   }
@@ -408,17 +461,14 @@ export function setGridShapesVisible(
 }
 
 export function syncGridShapesVisibility(
-  host: any,
-  deps: Pick<GridShapeDeps, 'gridContainerSymbol'>
-) {
+    host: any, deps: Pick<GridShapeDeps, 'gridContainerSymbol'>) {
   const gridContainer = host[deps.gridContainerSymbol];
   if (!gridContainer) {
     return;
   }
 
   const shapesContainer = gridContainer.children.find(
-    (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME
-  );
+      (child: Object3D) => child.name === GRID_SHAPES_CONTAINER_NAME);
   if (!shapesContainer) {
     return;
   }
@@ -427,13 +477,12 @@ export function syncGridShapesVisibility(
 }
 
 export function createPlanarStrokeGeometry(
-  path: Array<[number, number]>,
-  thickness: number,
-  y: number,
-  offsetX: number,
-  offsetZ: number,
-  closed: boolean
-): BufferGeometry | null {
+    path: Array<[number, number]>,
+    thickness: number,
+    y: number,
+    offsetX: number,
+    offsetZ: number,
+    closed: boolean): BufferGeometry|null {
   const epsilon = 1e-6;
   const halfThickness = Math.max(thickness, epsilon) / 2;
   const points: Vector2[] = [];
@@ -478,9 +527,8 @@ export function createPlanarStrokeGeometry(
     if (!closed && i === 0) {
       offset = segmentNormals[0].clone().multiplyScalar(halfThickness);
     } else if (!closed && i === pointCount - 1) {
-      offset = segmentNormals[segmentCount - 1]
-        .clone()
-        .multiplyScalar(halfThickness);
+      offset = segmentNormals[segmentCount - 1].clone().multiplyScalar(
+          halfThickness);
     } else {
       const prevNormal = segmentNormals[(i - 1 + segmentCount) % segmentCount];
       const nextNormal = segmentNormals[i % segmentCount];
@@ -525,12 +573,11 @@ export function createPlanarStrokeGeometry(
 
 /** Filled disc that covers butts where three or more strokes meet. */
 export function createPlanarJointGeometry(
-  center: [number, number],
-  thickness: number,
-  y: number,
-  offsetX: number,
-  offsetZ: number
-): BufferGeometry {
+    center: [number, number],
+    thickness: number,
+    y: number,
+    offsetX: number,
+    offsetZ: number): BufferGeometry {
   const epsilon = 1e-6;
   const radius = Math.max(thickness, epsilon) / 2;
   const segments = 16;
@@ -540,10 +587,7 @@ export function createPlanarJointGeometry(
   for (let i = 0; i <= segments; i++) {
     const angle = (i / segments) * Math.PI * 2;
     positions.push(
-      cx + Math.cos(angle) * radius,
-      y,
-      cz + Math.sin(angle) * radius
-    );
+        cx + Math.cos(angle) * radius, y, cz + Math.sin(angle) * radius);
   }
 
   const indices: number[] = [];
@@ -560,20 +604,14 @@ export function createPlanarJointGeometry(
 }
 
 export function addGridShapeLines(
-  host: any,
-  deps: GridShapeDeps,
-  paths: GridShapePaths,
-  options: {
-    id?: string;
-    color?: string | number;
-    thickness?: number;
-    coordinate?: [number, number];
-  } = {}
-): string {
+    host: any, deps: GridShapeDeps, paths: GridShapePaths, options: {
+      id?: string;
+      color?: string | number;
+      thickness?: number;
+      coordinate?: [number, number];
+    } = {}): string {
   const resolved = resolveGridShapeStrokes(
-    paths,
-    options.thickness ?? DEFAULT_GRID_SHAPE_THICKNESS
-  );
+      paths, options.thickness ?? DEFAULT_GRID_SHAPE_THICKNESS);
   const {strokes, joints} = joinCoincidentGridStrokes(resolved.strokes);
   const center = resolved.center;
   const id = options.id ?? `ld-grid-shape-${Date.now()}-${Math.random()}`;
@@ -598,13 +636,12 @@ export function addGridShapeLines(
     }
 
     const geometry = createPlanarStrokeGeometry(
-      stroke.points,
-      stroke.thickness,
-      gridY,
-      offsetX,
-      offsetZ,
-      stroke.closed
-    );
+        stroke.points,
+        stroke.thickness,
+        gridY,
+        offsetX,
+        offsetZ,
+        stroke.closed);
     if (!geometry) {
       return;
     }
@@ -624,12 +661,7 @@ export function addGridShapeLines(
 
   for (const joint of joints) {
     const geometry = createPlanarJointGeometry(
-      joint.center,
-      joint.thickness,
-      gridY,
-      offsetX,
-      offsetZ
-    );
+        joint.center, joint.thickness, gridY, offsetX, offsetZ);
     const material = new MeshBasicMaterial({
       color,
       depthTest: true,
@@ -652,10 +684,7 @@ export function addGridShapeLines(
 }
 
 export function removeGridShapeLines(
-  host: any,
-  needsRenderSymbol: symbol,
-  id: string
-): boolean {
+    host: any, needsRenderSymbol: symbol, id: string): boolean {
   const shapeGroup = host._gridShapeGroupsById.get(id);
   if (!shapeGroup) {
     return false;

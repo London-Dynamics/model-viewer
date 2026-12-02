@@ -398,6 +398,10 @@
         "name": "Viewport Gizmo Positioning"
       },
       {
+        "htmlId": "viewport-gizmo-labels",
+        "name": "Viewport Gizmo Labels"
+      },
+      {
         "htmlId": "interaction-mode-pan",
         "name": "Interaction Mode (Pan)"
       },
@@ -580,6 +584,10 @@
       {
         "htmlId": "grid-shapes",
         "name": "Grid shape lines"
+      },
+      {
+        "htmlId": "grid-shapes-curves",
+        "name": "Grid shape thickness and curves"
       },
       {
         "htmlId": "room-measure-grid",

@@ -1541,6 +1541,7 @@
                     src-is-room
                     walls
                     floor
+                    wall-mode="solid"
                     inner-wall-mode="solid"
                     viewport-gizmo
                   >
@@ -1629,7 +1630,25 @@
                                 >
                               </div>
                             </div>
-                            <div class="flex gap-4">
+                            <div class="flex items-center gap-4">
+                              <span class="ld-helper-text m-0">Outer walls</span>
+                              <button
+                                type="button"
+                                class="wall-mode ld-button-sm"
+                                data-mode="solid"
+                              >
+                                Solid
+                              </button>
+                              <button
+                                type="button"
+                                class="wall-mode ld-button-sm"
+                                data-mode="hidden"
+                              >
+                                Hidden
+                              </button>
+                            </div>
+                            <div class="flex items-center gap-4">
+                              <span class="ld-helper-text m-0">Inner walls</span>
                               <button
                                 type="button"
                                 class="inner-wall-mode ld-button-sm"
@@ -1692,6 +1711,17 @@
 
                       bindBoolAttrToggle('room-surface-toggle-walls', 'walls');
                       bindBoolAttrToggle('room-surface-toggle-floor', 'floor');
+
+                      modelViewer
+                        .querySelectorAll('.wall-mode')
+                        .forEach((button) => {
+                          button.addEventListener('click', () => {
+                            modelViewer.setAttribute(
+                              'wall-mode',
+                              button.dataset.mode
+                            );
+                          });
+                        });
 
                       modelViewer
                         .querySelectorAll('.inner-wall-mode')

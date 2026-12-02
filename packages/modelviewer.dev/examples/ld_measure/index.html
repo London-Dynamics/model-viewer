@@ -681,6 +681,140 @@
           </div>
         </div>
         <div class="sample">
+          <div id="grid-shapes-curves" class="demo"></div>
+          <div class="content">
+            <div class="wrapper">
+              <div class="heading">
+                <h2 class="demo-title">Grid shape thickness and curves</h2>
+                <p>
+                  Nine strokes in one
+                  <code>addGridShapeLines</code> call. The top row is three
+                  straight lines. The middle row is three arcs with the same
+                  bulge. The bottom row is three bezier S curves. Each row uses
+                  thickness 0.02, 0.06, and 0.12 meters. An arc
+                  <code>bulge</code> is tan(sweep / 4). A positive bulge bends
+                  to the left of the first point toward the last. A bezier uses
+                  two control points in the same plan space.
+                </p>
+              </div>
+              <example-snippet stamp-to="grid-shapes-curves" highlight-as="html">
+                <template>
+                  <model-viewer
+                    id="three-demo-grid-shapes-curves"
+                    camera-controls
+                    touch-action="pan-y"
+                    interaction-prompt="none"
+                    shadow-intensity="1"
+                    src="../../shared-assets/models/textureCubes.gltf"
+                    alt="A model with straight, arc, and bezier grid lines"
+                    grid
+                  >
+                    <div class="ld-panel">
+                      <div class="ld-card">
+                        <div class="ld-card-body">
+                          <h3 class="ld-panel-title">Control Panel</h3>
+                          <div class="ld-sections-loose">
+                            <div class="text-sm text-gray-500 grid grid-cols-2 gap-4">
+                              <div class="ld-switch-row">
+                                <button
+                                  id="toggle-grid-shapes-curves"
+                                  type="button"
+                                  class="ld-switch"
+                                  role="switch"
+                                  aria-checked="false"
+                                  aria-labelledby="enable-grid-shapes-curves-label"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    class="ld-switch-thumb"
+                                  ></span>
+                                </button>
+                                <span
+                                  class="ml-3 text-sm"
+                                  id="enable-grid-shapes-curves-label"
+                                >
+                                  <span class="font-medium text-gray-900"
+                                    >Grid Shapes</span
+                                  >
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </model-viewer>
+                  <script type="module">
+                    (() => {
+                      const modelViewer = document.querySelector(
+                        '#three-demo-grid-shapes-curves'
+                      );
+
+                      modelViewer.addEventListener('load', () => {
+                        const thicknesses = [0.02, 0.06, 0.12];
+                        const length = 1.2;
+                        const columnGap = 0.7;
+                        const rowGap = 1.5;
+
+                        const strokeAt = (row, index, geometry) => {
+                          const x0 = index * (length + columnGap);
+                          const y = row * rowGap;
+                          const stroke = {
+                            points: [
+                              [x0, y],
+                              [x0 + length, y],
+                            ],
+                            thickness: thicknesses[index],
+                            closed: false,
+                          };
+                          if (geometry) {
+                            stroke.geometry = geometry;
+                          }
+                          return stroke;
+                        };
+
+                        const straight = thicknesses.map((_, index) =>
+                          strokeAt(0, index)
+                        );
+                        const arcs = thicknesses.map((_, index) =>
+                          strokeAt(1, index, {type: 'arc', bulge: 0.6})
+                        );
+                        const curves = thicknesses.map((_, index) => {
+                          const x0 = index * (length + columnGap);
+                          const y = 2 * rowGap;
+                          return strokeAt(2, index, {
+                            type: 'bezier',
+                            controlStart: [x0 + length / 3, y + 0.45],
+                            controlEnd: [x0 + (2 * length) / 3, y - 0.45],
+                          });
+                        });
+
+                        modelViewer.addGridShapeLines(
+                          [...straight, ...arcs, ...curves],
+                          {id: 'thickness-curves', coordinate: [0, 2.2]}
+                        );
+                      });
+
+                      document
+                        .getElementById('toggle-grid-shapes-curves')
+                        .addEventListener('click', (e) => {
+                          const el = e.currentTarget;
+                          if (el.getAttribute('aria-checked') === 'true') {
+                            el.setAttribute('aria-checked', 'false');
+                            modelViewer.removeAttribute('grid-shapes');
+                          } else {
+                            el.setAttribute('aria-checked', 'true');
+                            modelViewer.setAttribute('grid-shapes', '');
+                          }
+                        });
+                    })();
+                  </script>
+                </template>
+              </example-snippet>
+            </div>
+          </div>
+        </div>
+        <div class="sample">
           <div id="room-measure-grid" class="demo"></div>
           <div class="content">
             <div class="wrapper">
