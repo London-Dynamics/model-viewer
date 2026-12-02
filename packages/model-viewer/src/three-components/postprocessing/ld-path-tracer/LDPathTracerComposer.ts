@@ -13,20 +13,133 @@
  * limitations under the License.
  */
 
-import {Camera, Color, DoubleSide, Matrix4, Mesh, MeshStandardMaterial, NeutralToneMapping, NoBlending, NormalBlending, Object3D, PerspectiveCamera, PlaneGeometry, RGBAFormat, SRGBColorSpace, Texture, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,} from 'three';
-import {DenoiseMaterial, PhysicalCamera, WebGLPathTracer,} from 'three-gpu-pathtracer';
-import {AVERAGE, CENTER, SAH} from 'three-mesh-bvh';
+import {Box3, Camera, CanvasTexture, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, PlaneGeometry, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, WebGPUCoordinateSystem,} from 'three';
+import {PhysicalCamera} from 'three-gpu-pathtracer';
 import {FullScreenQuad} from 'three/examples/jsm/postprocessing/Pass.js';
 
 import {EffectComposerInterface} from '../../../model-viewer-base.js';
 import {ModelScene} from '../../ModelScene.js';
 import {AmbientOcclusionOptions, LDAmbientOcclusionComposer,} from '../ld-ambient-occlusion/LDAmbientOcclusionComposer.js';
 
+import {captureSceneBvh, decodeBvhRecords, encodeBvhRecords, hashMeshPositions} from './cache/path-tracer-bvh-cache.js';
+import {fnv1aHex, PathTracerCacheFingerprint} from './cache/path-tracer-cache-format.js';
+import {PathTracerCacheLoadResult, PathTracerCacheStore, PathTracerCacheTimings} from './cache/path-tracer-cache-store.js';
+import {PathTracerCacheFlags, PathTracerCacheInvalidation, PathTracerCacheLoadRequest, PathTracerCacheType} from './cache/path-tracer-cache-types.js';
+import {createIrradianceGrid, decodeIrradiancePayload, encodeIrradiancePayload, gridForBounds, IRRADIANCE_MIN_SAMPLES, IRRADIANCE_SLOT_COUNT, IrradianceGridMeta} from './cache/path-tracer-irradiance-cache.js';
+import {collectMaterialRecords, diffMaterialWatch, encodeMaterialRecords, MaterialWatchSample, sampleMaterialWatch} from './cache/path-tracer-material-cache.js';
 import {resolvePathTracerRenderScale} from './path-tracer-scale.js';
 import {isCrossOriginScript, PathTracerBVHWorker, pathTracerBvhWorkerScriptUrl} from './PathTracerBVHWorker.js';
+import {coverageMarginPixels, expandCropForDenoiseEdge, measureTraceCoverage, TraceCoverageMeasure, TraceCrop,} from './trace-coverage.js';
+import {PATH_TRACER_UNAVAILABLE_EVENT, WebGPUPathTracerSession} from './WebGPUPathTracerSession.js';
 
-const PATH_TRACER_FADE_DURATION_MS = 600;
 export const PATH_TRACER_READY_EVENT = 'path-tracer-ready';
+
+const PATH_TRACER_DISPLAYS = [
+  'progressive',
+  'before-denoise',
+  'after-denoise',
+] as const;
+// Camera damping is already instant (LD_SMOOTH_TIME is 0). This hold used
+// to wait out a damped orbit after the pointer released, and it delayed
+// every retrace by 300 ms after the camera had already stopped.
+const PATH_TRACER_SETTLE_MS = 0;
+// Realtime cameras draw layer 0. The floor stays visible so path-trace rays
+// hit it, and is placed on this layer so the raster view does not draw it.
+const PATH_TRACER_FLOOR_LAYER = 1;
+const DEFAULT_PATH_TRACER_FLOOR_COLOR = '#ffffff';
+
+export type PathTracerDisplay = typeof PATH_TRACER_DISPLAYS[number];
+
+const clampUnitInterval = (value: number, fallback: number): number => {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(1, Math.max(0, value));
+};
+
+const CSS_RGB =
+    /^rgba?\(\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/i;
+
+const cssChannel = (value: string): number => {
+  const numeric = Number.parseFloat(value);
+  if (!Number.isFinite(numeric)) {
+    return 0;
+  }
+  const scaled = value.trim().endsWith('%') ? numeric / 100 : numeric / 255;
+  return Math.min(1, Math.max(0, scaled));
+};
+
+const parseCssRgb =
+    (value: string): {r: number; g: number; b: number; a: number;}|null => {
+      const hex = value.trim().match(/^#([0-9a-fA-F]{6})$/);
+      if (hex != null) {
+        const raw = hex[1];
+        return {
+          r: parseInt(raw.slice(0, 2), 16) / 255,
+          g: parseInt(raw.slice(2, 4), 16) / 255,
+          b: parseInt(raw.slice(4, 6), 16) / 255,
+          a: 1,
+        };
+      }
+      const match = CSS_RGB.exec(value.trim());
+      if (match == null) {
+        return null;
+      }
+      const alphaSource = match[4];
+      const alpha = alphaSource == null ? 1 :
+          alphaSource.trim().endsWith('%') ?
+                                          Number.parseFloat(alphaSource) / 100 :
+                                          Number.parseFloat(alphaSource);
+      return {
+        r: cssChannel(match[1]),
+        g: cssChannel(match[2]),
+        b: cssChannel(match[3]),
+        a: Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 1,
+      };
+    };
+
+const cssByte = (channel: number): string =>
+    Math.round(Math.min(1, Math.max(0, channel)) * 255)
+        .toString(16)
+        .padStart(2, '0');
+
+const pageBackdropKey = (element: HTMLElement): string => {
+  const view = element.ownerDocument.defaultView;
+  if (view == null) {
+    return '#ffffff';
+  }
+  const chain: HTMLElement[] = [];
+  for (let node: HTMLElement|null = element; node != null;
+       node = node.parentElement) {
+    chain.push(node);
+  }
+  let red = 1;
+  let green = 1;
+  let blue = 1;
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const parsed =
+        parseCssRgb(view.getComputedStyle(chain[index]).backgroundColor);
+    if (parsed == null || parsed.a <= 0) {
+      continue;
+    }
+    red = parsed.r * parsed.a + red * (1 - parsed.a);
+    green = parsed.g * parsed.a + green * (1 - parsed.a);
+    blue = parsed.b * parsed.a + blue * (1 - parsed.a);
+  }
+  return `#${cssByte(red)}${cssByte(green)}${cssByte(blue)}`;
+};
+
+export const normalizePathTracerDisplay = (value: string): PathTracerDisplay =>
+    (PATH_TRACER_DISPLAYS as readonly string[]).includes(value) ?
+    value as PathTracerDisplay :
+    'after-denoise';
+
+export const normalizePathTracerFloorColor = (value: string): string => {
+  const trimmed = value.trim();
+  const hex = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() :
+                                         DEFAULT_PATH_TRACER_FLOOR_COLOR;
+};
 
 export interface PathTracerPresentedFrame {
   dataUrl: string;
@@ -59,12 +172,6 @@ const PATH_TRACER_BVH_STRATEGIES = new Set<PathTracerBVHStrategy>([
   'average',
 ]);
 
-const BVH_STRATEGY = {
-  sah: SAH,
-  center: CENTER,
-  average: AVERAGE,
-} as const;
-
 export const resolvePathTracerBuildOptions = (
     current: PathTracerBuildOptions,
     partial?: Partial<PathTracerBuildOptions>|null,
@@ -96,11 +203,27 @@ const PATH_TRACER_RESET_OPTION_KEYS = [
   'apertureBlades',
   'apertureRotation',
   'anamorphicRatio',
+  'coverage',
 ] as const;
 
 export interface PathTracerOptions {
   samples: number;
   samplesThreshold: number;
+  display: PathTracerDisplay;
+  fadeSeconds: number;
+  /**
+   * Opacity of the trace while "While tracing" is still sampling or
+   * denoising. The picture fades to 1 once that work finishes.
+   */
+  opacity: number;
+  freezeRealtime: boolean;
+  /**
+   * Trace only the rectangle around the product silhouette, a margin, and
+   * the floor. Off keeps the full frame.
+   */
+  coverage: boolean;
+  /** Draw the crop rectangle. The crop still traces when this is off. */
+  showRegion: boolean;
   bounces: number;
   renderScale: number;
   /**
@@ -120,16 +243,37 @@ export interface PathTracerOptions {
   denoiseSigma: number;
   denoiseThreshold: number;
   denoiseKSigma: number;
+  floor: boolean;
+  softShadow: boolean;
+  floorColor: string;
+  floorRoughness: number;
+  floorMetalness: number;
+  floorOpacity: number;
+  paused: boolean;
+  frameBudget: number;
+  multipleImportanceSampling: boolean;
+  randomStrategy: 'blue-dither'|'sobol'|'pcg';
+  upscale: boolean;
+  sharpness: number;
   ambientOcclusionPreviewOptions: AmbientOcclusionOptions|null;
 }
 
 export const DEFAULT_PATH_TRACER_OPTIONS: PathTracerOptions = {
-  samples: 32,
-  samplesThreshold: 6,
-  bounces: 5,
+  // Match the upstream comparison page: 16 samples, 15 bounces, one tile
+  // per sample, and the progressive/AO preview holds until sample 5. The
+  // frame budget below is the value that page traces with.
+  samples: 16,
+  samplesThreshold: 5,
+  display: 'after-denoise',
+  fadeSeconds: 0.3,
+  opacity: 1,
+  freezeRealtime: true,
+  coverage: false,
+  showRegion: false,
+  bounces: 15,
   renderScale: 1,
   pixelRatio: 0,
-  tiles: new Vector2(3, 3),
+  tiles: new Vector2(1, 1),
   depthOfField: false,
   focalLength: 50,
   fStop: 1.8,
@@ -141,6 +285,22 @@ export const DEFAULT_PATH_TRACER_OPTIONS: PathTracerOptions = {
   denoiseSigma: 5,
   denoiseThreshold: 0.1,
   denoiseKSigma: 1,
+  floor: false,
+  softShadow: false,
+  floorColor: DEFAULT_PATH_TRACER_FLOOR_COLOR,
+  floorRoughness: 0.2,
+  floorMetalness: 0,
+  floorOpacity: 1,
+  paused: false,
+  // 0.0.27 cannot grow the dispatch on its own. This is the budget the
+  // vendor demo settles on for a full-resolution frame.
+  frameBudget: 4757192,
+  multipleImportanceSampling: true,
+  // Blue Dither is the 0.0.27 demo sampler. FSR sharpness 1 is that demo's
+  // upscaler, including when the trace is already the drawing-buffer size.
+  randomStrategy: 'blue-dither',
+  upscale: true,
+  sharpness: 1,
   ambientOcclusionPreviewOptions: null,
 };
 
@@ -149,9 +309,8 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   private scene: ModelScene|null = null;
   private camera: Camera|null = null;
   private readonly physicalCamera = new PhysicalCamera();
-  private readonly denoiseMaterial = new DenoiseMaterial();
-  private readonly denoiseQuad = new FullScreenQuad(this.denoiseMaterial);
-  private pathTracer: WebGLPathTracer|null = null;
+  private session: WebGPUPathTracerSession|null = null;
+  private pathTracer: WebGPUPathTracerSession|null = null;
   private ambientOcclusionPreviewComposer: LDAmbientOcclusionComposer|null =
       null;
   private currentAmbientOcclusionPreviewOptions: AmbientOcclusionOptions|null =
@@ -163,7 +322,54 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   private readonly shadowCatcherCenter = new Vector3();
   private shadowCatcher: Mesh<PlaneGeometry, MeshStandardMaterial>|null = null;
   private shadowCatcherState = '';
+  private shadowCatcherMaterialState = '';
   private cameraStateInitialized = false;
+  private cameraSettled = true;
+  private realtimeFrozen = false;
+  private realtimePictureKey = '';
+  private traceOpacity = 0;
+  private lastFadeAt = 0;
+  private readonly coverageCamera = new PerspectiveCamera();
+  private readonly coverageMaterial = new MeshBasicMaterial({
+    color: 0xffffff,
+    toneMapped: false,
+    side: DoubleSide,
+    depthTest: true,
+    depthWrite: true,
+  });
+  private coverageTarget: WebGLRenderTarget|null = null;
+  private coveragePixels: Uint8Array|null = null;
+  private coverageKey = '';
+  private coverageCrop: TraceCrop|null = null;
+  // The measured subject rect. coverageCrop may be larger so the denoiser
+  // fringe falls outside this one.
+  private coverageVisible: TraceCrop|null = null;
+  private coverageMeasure: TraceCoverageMeasure|null = null;
+  private readonly coverageClear = new Color();
+  private readonly activePointers = new Set<number>();
+  private holdTraceUntil = 0;
+  private interactionElement: HTMLElement|null = null;
+  private readonly onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return;
+    }
+    this.activePointers.add(event.pointerId);
+    this.holdTraceUntil = Number.POSITIVE_INFINITY;
+    this.requestRender();
+  };
+  private readonly onPointerUp = (event: PointerEvent) => {
+    if (!this.activePointers.delete(event.pointerId)) {
+      return;
+    }
+    if (this.activePointers.size === 0) {
+      this.holdTraceUntil = performance.now() + PATH_TRACER_SETTLE_MS;
+      this.requestRender();
+    }
+  };
+  private lastBackdropKey = '';
+  private lightVisibilityKey = '';
+  private tracePresentTexture: CanvasTexture|null = null;
+  private tracePresentQuad: FullScreenQuad|null = null;
   private options: PathTracerOptions = {
     ...DEFAULT_PATH_TRACER_OPTIONS,
     tiles: DEFAULT_PATH_TRACER_OPTIONS.tiles.clone(),
@@ -172,6 +378,10 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     ...DEFAULT_PATH_TRACER_BUILD_OPTIONS,
   };
   private ready = false;
+  // Flags can be on from the start. The first settled trace of a scene is
+  // still uncached; the record is written after that frame, for the next
+  // rebuild. An explicit loadPathTracerCache() marks this true immediately.
+  private cacheRecorded = false;
   private needsSceneUpdate = true;
   private bvhWorker: PathTracerBVHWorker|null = null;
   private bvhWorkerFailed = false;
@@ -180,12 +390,27 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   private sceneBuildQueued = false;
   private sceneBuildGeneration = 0;
   private disposed = false;
-  private presentationQuad: FullScreenQuad|null = null;
+  private environmentStateReady = false;
+  private lastEnvironmentIntensity = 1;
+  private lastEnvironment: unknown = null;
+  private lastBackground: unknown = null;
   private readonly drawingBufferSize = new Vector2();
-  private readonly savedClearColor = new Color();
+  private readonly shadowViewport = new Vector4();
   private reportedTracedWidth = 0;
   private reportedTracedHeight = 0;
   private reportedSupersampled = false;
+  private readonly pathTracerCache = new PathTracerCacheStore();
+  private irradianceGrid = createIrradianceGrid();
+  private irradianceMeta: IrradianceGridMeta = {
+    slots: IRRADIANCE_SLOT_COUNT,
+    origin: [0, 0, 0],
+    cellSize: 1,
+    minSamples: IRRADIANCE_MIN_SAMPLES,
+  };
+  private irradianceGeneration = 0;
+  private irradianceFromFile = false;
+  private materialWatch: MaterialWatchSample[]|null = null;
+  private materialWatchReady = false;
 
   constructor(initialOptions?: Partial<PathTracerOptions>) {
     if (initialOptions) {
@@ -211,6 +436,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       this.needsSceneUpdate = true;
       this.invalidateReady();
     }
+    this.bindInteraction(scene.element);
     this.syncAmbientOcclusionPreview();
     this.syncScene();
     this.requestRender();
@@ -228,6 +454,8 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   setSize(width: number, height: number) {
+    this.realtimeFrozen = false;
+    this.traceOpacity = 0;
     this.applyRenderScale();
     this.pathTracer?.reset();
     this.ambientOcclusionPreviewComposer?.setSize(width, height);
@@ -235,6 +463,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   beforeRender(_time: DOMHighResTimeStamp, _delta: DOMHighResTimeStamp) {
+    this.cameraSettled = true;
     if (this.scene == null || this.pathTracer == null) {
       return;
     }
@@ -246,34 +475,156 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       this.pathTracer.setCamera(pathTracerCamera);
       this.rememberCameraState(pathTracerCamera);
       this.pathTracer.reset();
+      this.cameraSettled = false;
     }
 
     this.syncShadowCatcher();
     this.syncScene();
+    this.syncEnvironment();
+    this.syncLights();
+    this.syncMaterialWatch();
+    this.refreshFrozenRealtime();
     this.updateSceneIfGeometryMoved();
-    this.updateCameraIfNeeded();
+    const hadCamera = this.cameraStateInitialized;
+    if (this.updateCameraIfNeeded()) {
+      this.cameraSettled = false;
+      if (hadCamera) {
+        this.holdTraceAfterMotion();
+      }
+    }
     this.ambientOcclusionPreviewComposer?.beforeRender(_time, _delta);
   }
 
   render(_deltaTime?: DOMHighResTimeStamp) {
-    if (this.sceneBuildInFlight || this.pathTracer == null ||
-        this.renderer == null || this.scene == null) {
+    if (this.session?.state !== 'ready' || this.pathTracer == null ||
+        this.renderer == null || this.scene == null ||
+        this.sceneBuildInFlight) {
+      this.renderRealtime();
+      this.renderSoftShadowOverlay();
       return;
     }
 
-    this.prepareRendererOutput();
+    const interacting = this.activePointers.size > 0 || !this.cameraSettled ||
+        performance.now() < this.holdTraceUntil || this.animationIsPlaying();
+    if (interacting) {
+      // Keep the last rectangle on screen. The next trace measures a new one
+      // on its first frame.
+      this.coverageKey = '';
+      this.pathTracer.setShowRegion(this.options.showRegion);
+      this.realtimeFrozen = false;
+      this.scene.lockRenderScale = false;
+      this.traceOpacity = 0;
+      this.lastFadeAt = 0;
+      if (this.pathTracer.samples > 0 || this.pathTracer.sampleMin > 0) {
+        this.pathTracer.reset();
+      }
+      this.pathTracer.pause = true;
+      this.pathTracer.setOpacity(0);
+      this.renderRealtime();
+      this.renderSoftShadowOverlay();
+      if (this.shouldRenderAmbientOcclusionPreview()) {
+        this.ambientOcclusionPreviewComposer?.render(_deltaTime);
+      }
+      this.queueNextProgressiveRender();
+      return;
+    }
 
+    this.pathTracer.pause = this.options.paused;
+    this.layoutTrace();
+    if (!this.realtimeFrozen || !this.shouldFreezeRealtime()) {
+      this.renderRealtime();
+      this.renderSoftShadowOverlay();
+      this.realtimeFrozen = this.shouldFreezeRealtime();
+    }
+    this.scene.lockRenderScale = this.realtimeFrozen;
+    this.pathTracer.show(true);
+    this.pathTracer.applyPresentation(
+        this.scene.toneMapping, this.presentationExposure());
     this.pathTracer.renderSample();
+    this.pathTracer.noteTraceProgress();
+    this.presentTrace();
+    this.maybeRecordPathTracerCache();
     if (this.shouldRenderAmbientOcclusionPreview()) {
       this.ambientOcclusionPreviewComposer?.render(_deltaTime);
     }
-    this.renderSoftShadowOverlay();
-
-    if (this.pathTracer.samples < this.options.samples) {
+    if (!this.options.paused &&
+        (!this.pathTracer.traceSettled || this.traceOpacity < 1)) {
       this.queueNextProgressiveRender();
     }
     this.maybeMarkReady();
     this.publishTracedSize();
+  }
+
+  private renderRealtime() {
+    if (this.renderer == null || this.scene == null) {
+      return;
+    }
+    this.prepareRendererOutput();
+    this.renderer.autoClear = true;
+    this.renderer.render(this.scene, this.scene.getCamera());
+  }
+
+  private layoutTrace() {
+    if (this.pathTracer == null || this.renderer == null ||
+        this.scene == null) {
+      return;
+    }
+    this.renderer.getDrawingBufferSize(this.drawingBufferSize);
+    const resolved = resolvePathTracerRenderScale({
+      renderScale: this.options.renderScale,
+      pixelRatio: this.options.pixelRatio,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      drawingBufferWidth: this.drawingBufferSize.x,
+      drawingBufferHeight: this.drawingBufferSize.y,
+      maxTextureSize: this.pathTracer.maxTextureSize,
+    });
+    const cssWidth = this.scene.element.clientWidth || this.scene.width;
+    const cssHeight = this.scene.element.clientHeight || this.scene.height;
+    this.pathTracer.setShowRegion(this.options.showRegion);
+    this.syncTraceCoverage();
+    const visible = this.coverageVisible;
+    const buffer = this.drawingBufferSize;
+    if (visible == null || buffer.x < 1 || buffer.y < 1) {
+      this.coverageCrop = null;
+      this.syncPathTracerCamera();
+      this.pathTracer.layout(
+          cssWidth,
+          cssHeight,
+          resolved.width,
+          resolved.height,
+          0,
+          0,
+          true,
+          undefined,
+          buffer.x > 0 ? buffer.x : resolved.width,
+          buffer.y > 0 ? buffer.y : resolved.height);
+      return;
+    }
+    const scaleX = resolved.width / buffer.x;
+    const scaleY = resolved.height / buffer.y;
+    const padded =
+        expandCropForDenoiseEdge(visible, buffer.x, buffer.y, scaleX, scaleY);
+    this.coverageCrop = padded.traced;
+    this.syncPathTracerCamera();
+    const traced = padded.traced;
+    const cssScaleX = cssWidth / buffer.x;
+    const cssScaleY = cssHeight / buffer.y;
+    this.pathTracer.layout(
+        traced.width * cssScaleX,
+        traced.height * cssScaleY,
+        Math.max(1, Math.round(traced.width * scaleX)),
+        Math.max(1, Math.round(traced.height * scaleY)),
+        traced.x * cssScaleX,
+        traced.y * cssScaleY,
+        true,
+        {
+          x: visible.x * cssScaleX,
+          y: visible.y * cssScaleY,
+          width: visible.width * cssScaleX,
+          height: visible.height * cssScaleY,
+        },
+        Math.max(1, traced.width),
+        Math.max(1, traced.height));
   }
 
   updateOptions(partial: Partial<PathTracerOptions>) {
@@ -300,6 +651,18 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     return this.pathTracer?.samples ?? 0;
   }
 
+  resetSamples() {
+    // Restarts accumulation and keeps the current scene build. Camera moves
+    // do the same and do not clear isPathTracerReady.
+    this.cameraStateInitialized = false;
+    this.pathTracer?.reset();
+    this.requestRender();
+  }
+
+  get unavailableReason() {
+    return this.session?.state === 'unavailable' ? this.session.reason : '';
+  }
+
   get isReady() {
     return this.ready;
   }
@@ -315,91 +678,30 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   /**
-   * Read the presented path-traced image at the tracer target's own size.
-   * Denoise runs when it is enabled and samples have reached the display
-   * threshold. The soft-shadow floor is composited on top. The visible
-   * accumulation buffer is not reset and the pixels are not resized.
+   * Read the presented WebGPU image at the tracer buffer's own size.
+   * OIDN replaces the raw accumulation once every pixel has reached
+   * path-tracer-samples, when denoise is on. The bitmap is not resized.
    */
   capturePresentedFrame(options: {fileType?: string,
                                   encoderOptions?: number} = {}):
       PathTracerPresentedFrame {
-    if (this.pathTracer == null || this.renderer == null ||
-        this.scene == null) {
+    if (this.pathTracer == null || this.pathTracer.state !== 'ready') {
       throw new Error('Path tracer is not active');
     }
     if (this.pathTracer.samples <= 0) {
       throw new Error('Path tracer has no samples to capture');
     }
-
-    const source = this.pathTracer.target;
-    const width = source.width;
-    const height = source.height;
-    const quad = this.presentationQuad;
-    if (width < 1 || height < 1 || quad == null) {
+    const traced = this.getTracedSize();
+    if (traced == null) {
       throw new Error('Path tracer has not presented a frame');
     }
-
     const fileType = options.fileType ?? 'image/png';
-    const renderer = this.renderer;
-    const renderTarget = new WebGLRenderTarget(width, height, {
-      type: UnsignedByteType,
-      format: RGBAFormat,
-      colorSpace: SRGBColorSpace,
-    });
-    const material =
-        quad.material as unknown as {map: Texture | null, opacity: number};
-    const previousTarget = renderer.getRenderTarget();
-    const previousViewport = renderer.getViewport(new Vector4());
-    const previousScissor = renderer.getScissor(new Vector4());
-    const previousScissorTest = renderer.getScissorTest();
-    const previousAutoClear = renderer.autoClear;
-    const previousToneMapping = renderer.toneMapping;
-    const previousOutputColorSpace = renderer.outputColorSpace;
-    const previousExposure = renderer.toneMappingExposure;
-    const previousClearAlpha = renderer.getClearAlpha();
-    const previousOpacity = material.opacity;
-    const previousMap = material.map;
-    renderer.getClearColor(this.savedClearColor);
-
-    try {
-      this.prepareRendererOutput();
-      renderer.setRenderTarget(renderTarget);
-      renderer.setViewport(0, 0, width, height);
-      renderer.setScissorTest(false);
-      renderer.setClearColor(0x000000, 0);
-      renderer.autoClear = true;
-      renderer.clear(true, true, true);
-      material.map = source.texture;
-      material.opacity = 1;
-      this.renderPathTracerOutput(source, renderer, quad, true);
-      this.renderSoftShadowOverlay();
-
-      return {
-        dataUrl: readRenderTargetDataURL(
-            renderer,
-            renderTarget,
-            width,
-            height,
-            fileType,
-            options.encoderOptions),
-        width,
-        height,
-        samples: this.pathTracer.samples,
-      };
-    } finally {
-      material.opacity = previousOpacity;
-      material.map = previousMap;
-      renderer.setRenderTarget(previousTarget);
-      renderer.setViewport(previousViewport);
-      renderer.setScissor(previousScissor);
-      renderer.setScissorTest(previousScissorTest);
-      renderer.autoClear = previousAutoClear;
-      renderer.toneMapping = previousToneMapping;
-      renderer.outputColorSpace = previousOutputColorSpace;
-      renderer.toneMappingExposure = previousExposure;
-      renderer.setClearColor(this.savedClearColor, previousClearAlpha);
-      renderTarget.dispose();
-    }
+    return {
+      dataUrl: this.pathTracer.captureDataURL(fileType, options.encoderOptions),
+      width: traced.width,
+      height: traced.height,
+      samples: this.pathTracer.samples,
+    };
   }
 
   getBuildOptions(): PathTracerBuildOptions {
@@ -414,8 +716,10 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     }
 
     this.buildOptions = next;
-    if (this.renderer != null && this.pathTracer != null) {
-      this.rebuildPathTracer();
+    this.session?.setBuildOptions(next);
+    this.clearGeometryBounds();
+    if (this.pathTracer != null) {
+      this.markSceneDirty();
     }
     this.requestRender();
   }
@@ -437,20 +741,19 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     this.sceneBuildGeneration++;
     this.sceneBuildQueued = false;
     this.sceneBuildInFlight = false;
+    this.bindInteraction(null);
     this.disableBvhWorker();
-    try {
-      this.pathTracer?.dispose();
-    } catch {
-      // three-gpu-pathtracer 0.0.23 references a private dispose member that
-      // is not present. The renderer-owned WebGL context is still released by
-      // model-viewer; swallow that package bug during feature teardown.
-    }
-    this.pathTracer = null;
+    this.disposePathTracer();
+    this.tracePresentQuad?.dispose();
+    this.tracePresentQuad = null;
+    this.tracePresentTexture?.dispose();
+    this.tracePresentTexture = null;
+    this.coverageTarget?.dispose();
+    this.coverageTarget = null;
+    this.coverageMaterial.dispose();
     this.ambientOcclusionPreviewComposer?.dispose();
     this.ambientOcclusionPreviewComposer = null;
     this.currentAmbientOcclusionPreviewOptions = null;
-    this.denoiseQuad.dispose();
-    this.presentationQuad = null;
     this.reportedTracedWidth = 0;
     this.reportedTracedHeight = 0;
     this.reportedSupersampled = false;
@@ -464,50 +767,48 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       this.queuedRender = null;
     }
     this.cameraStateInitialized = false;
+    this.environmentStateReady = false;
     this.needsSceneUpdate = true;
     this.ready = false;
   }
 
   private rebuildPathTracer() {
-    if (this.renderer == null) {
+    if (this.renderer == null || this.scene == null) {
       return;
     }
 
     this.disposePathTracer();
     this.invalidateReady();
-    this.pathTracer = new WebGLPathTracer(this.renderer);
-    this.pathTracer.renderDelay = 0;
-    this.pathTracer.fadeDuration = PATH_TRACER_FADE_DURATION_MS;
-    this.pathTracer.rasterizeScene = true;
-    this.pathTracer.renderToCanvas = true;
-    this.pathTracer.renderToCanvasCallback = (target, renderer, quad) => {
-      this.presentationQuad = quad;
-      this.renderPathTracerOutput(target, renderer, quad, false);
-    };
-    this.applyOptions();
-    this.applyBuildOptions();
-    this.needsSceneUpdate = true;
-    this.sceneBuildGeneration++;
-    if (this.sceneBuildInFlight) {
-      this.sceneBuildQueued = true;
-      return;
-    }
-    this.syncScene();
+    this.environmentStateReady = false;
+    const session = new WebGPUPathTracerSession(this.scene.element);
+    session.setBuildOptions(this.buildOptions);
+    this.session = session;
+    void session.start().then(() => {
+      if (this.disposed || this.session !== session) {
+        session.dispose();
+        return;
+      }
+      if (session.state === 'unavailable') {
+        this.scene?.element.dispatchEvent(
+            new CustomEvent(PATH_TRACER_UNAVAILABLE_EVENT, {
+              detail: {reason: session.reason},
+            }));
+        this.requestRender();
+        return;
+      }
+      this.pathTracer = session;
+      this.applyOptions(false);
+      this.needsSceneUpdate = true;
+      this.sceneBuildGeneration++;
+      this.syncScene();
+      this.requestRender();
+    });
   }
 
   private disposePathTracer() {
-    if (this.pathTracer == null) {
-      return;
-    }
-
-    try {
-      this.pathTracer.dispose();
-    } catch {
-      // three-gpu-pathtracer 0.0.23 references a private dispose member that
-      // is not present. Drop the instance so a replacement can be created.
-    }
+    this.session?.dispose();
+    this.session = null;
     this.pathTracer = null;
-    this.presentationQuad = null;
   }
 
   private prepareRendererOutput() {
@@ -517,7 +818,13 @@ export class LDPathTracerComposer implements EffectComposerInterface {
 
     this.renderer.toneMapping = this.scene.toneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMappingExposure = this.presentationExposure();
+  }
 
+  private presentationExposure(): number {
+    if (this.scene == null) {
+      return 1;
+    }
     const {element, exposure} = this.scene;
     const exposureIsNumber =
         typeof exposure === 'number' && !Number.isNaN(exposure);
@@ -525,25 +832,13 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     const sky = element.skyboxImage;
     const compensateExposure = this.scene.toneMapping === NeutralToneMapping &&
         (env === 'neutral' || env === 'legacy' || (!env && !sky));
-    this.renderer.toneMappingExposure =
-        (exposureIsNumber ? exposure : 1.0) * (compensateExposure ? 1.3 : 1.0);
+    return (exposureIsNumber ? exposure : 1) * (compensateExposure ? 1.3 : 1);
   }
 
   private applyRenderScale() {
-    if (this.pathTracer == null || this.renderer == null) {
-      return;
-    }
-
-    this.renderer.getDrawingBufferSize(this.drawingBufferSize);
-    const resolved = resolvePathTracerRenderScale({
-      renderScale: this.options.renderScale,
-      pixelRatio: this.options.pixelRatio,
-      devicePixelRatio: window.devicePixelRatio || 1,
-      drawingBufferWidth: this.drawingBufferSize.x,
-      drawingBufferHeight: this.drawingBufferSize.y,
-      maxTextureSize: this.renderer.capabilities.maxTextureSize,
-    });
-    this.pathTracer.renderScale = resolved.renderScale;
+    // layoutTrace places either the full frame or the subject crop. Laying the
+    // full frame out here would resize the tracer and drop the crop.
+    this.layoutTrace();
   }
 
   private publishTracedSize() {
@@ -582,21 +877,67 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     }));
   }
 
-  private applyBuildOptions() {
-    const generator = (this.pathTracer as unknown as {
-                        _generator?: {bvhOptions?: Record<string, unknown>;};
-                      } |
-                       null)
-                          ?._generator;
-    if (generator == null) {
+  private rememberEnvironmentState() {
+    if (this.scene == null) {
+      this.environmentStateReady = false;
       return;
     }
 
-    generator.bvhOptions = {
-      ...generator.bvhOptions,
-      strategy: BVH_STRATEGY[this.buildOptions.strategy],
-      maxLeafTris: this.buildOptions.maxLeafTris,
-    };
+    const intensity = this.scene.environmentIntensity;
+    this.lastEnvironmentIntensity =
+        typeof intensity === 'number' && Number.isFinite(intensity) ?
+        intensity :
+        1;
+    this.lastEnvironment = this.scene.environment;
+    this.lastBackground = this.scene.background;
+    this.environmentStateReady = true;
+  }
+
+  private syncEnvironment() {
+    if (this.pathTracer == null || this.scene == null ||
+        this.sceneBuildInFlight || this.disposed) {
+      return;
+    }
+
+    const intensityValue = this.scene.environmentIntensity;
+    const intensity =
+        typeof intensityValue === 'number' && Number.isFinite(intensityValue) ?
+        intensityValue :
+        1;
+    const environment = this.scene.environment;
+    const background = this.scene.background;
+    const backdropKey = this.backdropKey();
+    if (this.environmentStateReady &&
+        intensity === this.lastEnvironmentIntensity &&
+        environment === this.lastEnvironment &&
+        background === this.lastBackground &&
+        backdropKey === this.lastBackdropKey) {
+      return;
+    }
+
+    const environmentChanged = this.environmentStateReady;
+    this.lastEnvironmentIntensity = intensity;
+    this.lastEnvironment = environment;
+    this.lastBackground = background;
+    this.lastBackdropKey = backdropKey;
+    this.environmentStateReady = true;
+    // No skybox: the page is the background. Leave the scene background empty
+    // and clear the trace with alpha 0 so tone mapping cannot recolour it.
+    // A real skybox or scene background is traced as usual.
+    this.pathTracer.setBackgroundClearAlpha(backdropKey !== '' ? 0 : 1);
+    this.pathTracer.updateEnvironment();
+    if (environmentChanged) {
+      this.invalidatePathTracerCache('environment');
+    }
+  }
+
+  private clearGeometryBounds() {
+    this.scene?.traverse((object) => {
+      const mesh = object as Mesh;
+      if (mesh.isMesh && mesh.geometry != null) {
+        mesh.geometry.boundsTree = undefined;
+      }
+    });
   }
 
   private invalidateReady() {
@@ -604,10 +945,8 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   private maybeMarkReady() {
-    // tiles are 3x3 by default, so one renderSample() finishes a single tile
-    // and leaves samples at 1/9. A full sample is samples >= 1. Ready tracks
-    // the first completed tile, which is what a host can observe on a heavy
-    // model before nine tile passes have finished.
+    // The default tile grid is 1x1, so the first renderSample() finishes a
+    // whole sample. Ready tracks that first completed tile.
     if (this.ready || this.needsSceneUpdate || this.sceneBuildInFlight ||
         this.pathTracer == null || this.pathTracer.samples <= 0 ||
         this.scene == null) {
@@ -653,14 +992,21 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     }
 
     this.pathTracer.bounces = Math.max(1, Math.floor(this.options.bounces));
-    this.pathTracer.minSamples =
-        Math.max(1, Math.floor(this.options.samplesThreshold));
+    this.pathTracer.maxSamples = Math.max(1, Math.floor(this.options.samples));
+    this.pathTracer.minSamples = 1;
+    this.pathTracer.fadeDuration = 1;
     this.applyRenderScale();
+    this.pathTracer.setShowRegion(this.options.showRegion);
     this.pathTracer.tiles.copy(this.options.tiles);
-    this.denoiseMaterial.sigma = Math.max(0.001, this.options.denoiseSigma);
-    this.denoiseMaterial.threshold =
-        Math.max(0.0001, this.options.denoiseThreshold);
-    this.denoiseMaterial.kSigma = Math.max(0, this.options.denoiseKSigma);
+    this.pathTracer.setDenoise(
+        this.options.denoise && this.options.display !== 'before-denoise');
+    this.pathTracer.pause = this.options.paused;
+    this.pathTracer.frameBudget = this.options.frameBudget;
+    this.pathTracer.multipleImportanceSampling =
+        this.options.multipleImportanceSampling;
+    this.pathTracer.randomName = this.options.randomStrategy;
+    this.pathTracer.setUpscale(this.options.upscale);
+    this.pathTracer.setSharpness(this.options.sharpness);
     if (reset && this.camera != null) {
       this.pathTracer.setCamera(this.getPathTracerCamera());
     }
@@ -728,40 +1074,53 @@ export class LDPathTracerComposer implements EffectComposerInterface {
         this.syncScene();
         return;
       }
+      this.rememberEnvironmentState();
+      this.captureBuiltCaches();
       this.requestRender();
     };
 
+    this.pushBvhCache(pathTracer);
+    this.pushIrradiance();
     const worker = this.ensureBvhWorker();
-    // setScene/setSceneAsync bake visible meshes synchronously, before the
-    // BVH promise settles. Hide shadow receivers for that snapshot only.
+    // WebGPU records every mesh, then skips any object whose visible flag is
+    // off. Shader materials have no color and crash the material buffer, so
+    // they are detached until setScene has finished. setSceneAsync captures
+    // the scene after it awaits.
     const restoreShadowReceivers = this.hideShadowReceivers();
-    try {
-      if (worker != null) {
-        pathTracer.setBVHWorker(worker);
-        pathTracer.setSceneAsync(scene, pathTracerCamera)
-            .then(() => {
+    const detached = this.detachUntraceable();
+    const restoreScene = () => {
+      this.restoreDetached(detached);
+      restoreShadowReceivers();
+    };
+    if (worker != null) {
+      pathTracer.setBVHWorker(worker);
+      pathTracer.setSceneAsync(scene, pathTracerCamera)
+          .then(() => {
+            restoreScene();
+            settle();
+          })
+          .catch((error: unknown) => {
+            restoreScene();
+            if (this.disposed || generation !== this.sceneBuildGeneration) {
               settle();
-            })
-            .catch((error: unknown) => {
-              if (this.disposed || generation !== this.sceneBuildGeneration) {
-                settle();
-                return;
-              }
-              console.warn(
-                  '[model-viewer] Path tracer BVH worker failed. Building on the main thread.',
-                  error);
-              this.disableBvhWorker();
-              this.bvhWorkerFailed = true;
-              this.sceneBuildInFlight = false;
-              this.needsSceneUpdate = true;
-              this.syncScene();
-            });
-        return;
-      }
+              return;
+            }
+            console.warn(
+                '[model-viewer] Path tracer BVH worker failed. Building on the main thread.',
+                error);
+            this.disableBvhWorker();
+            this.bvhWorkerFailed = true;
+            this.sceneBuildInFlight = false;
+            this.needsSceneUpdate = true;
+            this.syncScene();
+          });
+      return;
+    }
 
+    try {
       pathTracer.setScene(scene, pathTracerCamera);
     } finally {
-      restoreShadowReceivers();
+      restoreScene();
     }
     settle();
   }
@@ -841,8 +1200,18 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       return;
     }
 
-    const shouldShow = this.scene.shadowMode === 'path-tracer' &&
-        this.scene.shadowIntensity > 0;
+    const color = normalizePathTracerFloorColor(this.options.floorColor);
+    const roughness = clampUnitInterval(
+        this.options.floorRoughness,
+        DEFAULT_PATH_TRACER_OPTIONS.floorRoughness);
+    const metalness = clampUnitInterval(
+        this.options.floorMetalness,
+        DEFAULT_PATH_TRACER_OPTIONS.floorMetalness);
+    const opacity = clampUnitInterval(
+        this.options.floorOpacity, DEFAULT_PATH_TRACER_OPTIONS.floorOpacity);
+    const shouldShow =
+        (this.options.floor || this.scene.shadowMode === 'path-tracer') &&
+        opacity > 0;
     if (!shouldShow) {
       this.removeShadowCatcher();
       return;
@@ -856,80 +1225,88 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     const width = Math.max(size.x, maxDimension) * 2;
     const depth = Math.max(size.z, maxDimension) * 2;
     const gap = 0.001 * maxDimension;
-    const opacity = Math.min(1, Math.max(0, this.scene.shadowIntensity));
-
-    const nextState = [
+    const geometryState = [
       this.scene.shadowMode,
-      opacity.toFixed(4),
       width.toFixed(4),
       depth.toFixed(4),
       this.shadowCatcherCenter.x.toFixed(4),
       boundingBox.min.y.toFixed(4),
       this.shadowCatcherCenter.z.toFixed(4),
     ].join('|');
-
-    if (nextState === this.shadowCatcherState) {
+    const materialState =
+        [color, roughness.toFixed(4), metalness.toFixed(4), opacity.toFixed(4)]
+            .join('|');
+    if (geometryState === this.shadowCatcherState &&
+        materialState === this.shadowCatcherMaterialState) {
       return;
     }
 
-    shadowCatcher.position.set(
-        this.shadowCatcherCenter.x,
-        boundingBox.min.y - gap,
-        this.shadowCatcherCenter.z);
-    shadowCatcher.rotation.set(-Math.PI / 2, 0, 0);
-    shadowCatcher.scale.set(width, depth, 1);
-    shadowCatcher.material.opacity = opacity;
-    shadowCatcher.material.transparent = opacity < 1;
-    shadowCatcher.material.needsUpdate = true;
-
-    if (shadowCatcher.parent !== this.scene.target) {
-      this.scene.target.add(shadowCatcher);
+    if (materialState !== this.shadowCatcherMaterialState) {
+      shadowCatcher.material.color.set(color);
+      shadowCatcher.material.roughness = roughness;
+      shadowCatcher.material.metalness = metalness;
+      shadowCatcher.material.opacity = opacity;
+      shadowCatcher.material.transparent = opacity < 1;
+      shadowCatcher.material.needsUpdate = true;
+      this.shadowCatcherMaterialState = materialState;
     }
 
-    this.shadowCatcherState = nextState;
-    this.markSceneDirty();
-    (this.pathTracer as any)?.updateMaterials?.();
+    if (geometryState !== this.shadowCatcherState) {
+      shadowCatcher.position.set(
+          this.shadowCatcherCenter.x,
+          boundingBox.min.y - gap,
+          this.shadowCatcherCenter.z);
+      shadowCatcher.rotation.set(-Math.PI / 2, 0, 0);
+      shadowCatcher.scale.set(width, depth, 1);
+      if (shadowCatcher.parent !== this.scene.target) {
+        this.scene.target.add(shadowCatcher);
+      }
+      this.shadowCatcherState = geometryState;
+      this.markSceneDirty();
+    }
+
+    this.updateTracedMaterials();
+    if (materialState !== '' && geometryState === this.shadowCatcherState) {
+      this.pathTracer?.reset();
+      this.requestRender();
+    }
   }
 
   private renderSoftShadowOverlay() {
-    if (this.renderer == null || this.scene == null ||
-        this.scene.shadowMode !== 'soft-shadow') {
-      return;
-    }
-
-    this.scene.shadow?.renderFloor(
-        this.renderer, this.scene, this.scene.getCamera());
+    this.paintSoftShadow();
   }
 
-  private renderPathTracerOutput(
-      target: WebGLRenderTarget, renderer: WebGLRenderer, quad: FullScreenQuad,
-      ignorePreview: boolean) {
-    if (!ignorePreview && this.shouldRenderAmbientOcclusionPreview()) {
+  /**
+   * The shadow map is view-independent, but the pass that fills it can run
+   * before the model is in place and then never again. Draw it immediately
+   * before the floor so the realtime picture and the trace stamp both get it.
+   * The map pass changes the viewport, so put the scene viewport back first.
+   */
+  private paintSoftShadow() {
+    const renderer = this.renderer;
+    const scene = this.scene;
+    const shadow = scene?.shadow;
+    if (renderer == null || scene == null || shadow == null ||
+        scene.shadowMode !== 'soft-shadow') {
       return;
     }
+    renderer.getViewport(this.shadowViewport);
+    shadow.needsUpdate = true;
+    scene.renderShadow(renderer);
+    renderer.setViewport(
+        this.shadowViewport.x,
+        this.shadowViewport.y,
+        this.shadowViewport.z,
+        this.shadowViewport.w);
+    shadow.renderFloor(renderer, scene, scene.getCamera());
+  }
 
-    if (!this.options.denoise || this.pathTracer == null ||
-        this.pathTracer.samples < this.options.samplesThreshold) {
-      const currentAutoClear = renderer.autoClear;
-      renderer.autoClear = false;
-      quad.render(renderer);
-      renderer.autoClear = currentAutoClear;
-      return;
-    }
+  getDenoiseStatus(): string {
+    return this.pathTracer?.denoiseStatus ?? '';
+  }
 
-    const sourceMaterial = quad.material;
-    this.denoiseMaterial.map = target.texture;
-    this.denoiseMaterial.opacity = sourceMaterial.opacity;
-    this.denoiseMaterial.transparent = sourceMaterial.opacity < 1;
-    this.denoiseMaterial.blending =
-        sourceMaterial.opacity < 1 ? NormalBlending : NoBlending;
-
-    const currentAutoClear = renderer.autoClear;
-    renderer.autoClear = false;
-    this.denoiseQuad.render(renderer);
-    renderer.autoClear = currentAutoClear;
-
-    this.denoiseMaterial.blending = NoBlending;
+  getTraceCoverage(): TraceCoverageMeasure|null {
+    return this.coverageMeasure;
   }
 
   private shouldRenderAmbientOcclusionPreview() {
@@ -972,16 +1349,22 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     }
 
     const material = new MeshStandardMaterial({
-      color: 0xd9d9d9,
-      metalness: 0,
-      opacity: 1,
-      roughness: 1,
+      color: DEFAULT_PATH_TRACER_FLOOR_COLOR,
+      metalness: DEFAULT_PATH_TRACER_OPTIONS.floorMetalness,
+      opacity: DEFAULT_PATH_TRACER_OPTIONS.floorOpacity,
+      roughness: DEFAULT_PATH_TRACER_OPTIONS.floorRoughness,
       side: DoubleSide,
-      transparent: false,
+      transparent: DEFAULT_PATH_TRACER_OPTIONS.floorOpacity < 1,
     });
+    // Camera hits become a shadow over the page instead of a shaded card.
+    (material as MeshStandardMaterial&{matte?: boolean}).matte = true;
 
     this.shadowCatcher = new Mesh(new PlaneGeometry(1, 1), material);
     this.shadowCatcher.name = 'PathTracerShadowCatcher';
+    // The hit test ignores visible=false. Keep the mesh visible and off the
+    // realtime camera's layer so only the trace draws it.
+    this.shadowCatcher.visible = true;
+    this.shadowCatcher.layers.set(PATH_TRACER_FLOOR_LAYER);
     this.shadowCatcher.userData.noHit = true;
     this.shadowCatcher.userData.pathTracerShadowCatcher = true;
 
@@ -998,6 +1381,7 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       this.markSceneDirty();
     }
     this.shadowCatcherState = '';
+    this.shadowCatcherMaterialState = '';
   }
 
   private disposeShadowCatcher() {
@@ -1076,9 +1460,9 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     });
   }
 
-  private updateCameraIfNeeded() {
+  private updateCameraIfNeeded(): boolean {
     if (this.pathTracer == null || this.camera == null) {
-      return;
+      return false;
     }
 
     const pathTracerCamera = this.getPathTracerCamera();
@@ -1087,11 +1471,12 @@ export class LDPathTracerComposer implements EffectComposerInterface {
         this.lastCameraWorldMatrix.equals(pathTracerCamera.matrixWorld) &&
         this.lastCameraProjectionMatrix.equals(
             pathTracerCamera.projectionMatrix)) {
-      return;
+      return false;
     }
 
     this.pathTracer.setCamera(pathTracerCamera);
     this.rememberCameraState(pathTracerCamera);
+    return true;
   }
 
   private rememberCameraState(camera: Camera) {
@@ -1102,9 +1487,13 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   }
 
   private getPathTracerCamera(): Camera {
-    if (!this.options.depthOfField ||
-        !(this.camera instanceof PerspectiveCamera)) {
+    if (!(this.camera instanceof PerspectiveCamera)) {
       return this.camera!;
+    }
+    if (!this.options.depthOfField) {
+      return this.coverageCrop == null ?
+          this.camera :
+          this.prepareCoverageCamera(this.camera);
     }
 
     this.physicalCamera.copy(this.camera);
@@ -1119,8 +1508,356 @@ export class LDPathTracerComposer implements EffectComposerInterface {
         Math.max(0.01, this.options.anamorphicRatio);
     this.physicalCamera.updateProjectionMatrix();
     this.physicalCamera.updateMatrixWorld();
+    this.applyCoverageOffset(this.physicalCamera);
 
     return this.physicalCamera;
+  }
+
+  private prepareCoverageCamera(source: PerspectiveCamera): PerspectiveCamera {
+    const camera = this.coverageCamera;
+    camera.fov = source.fov;
+    camera.aspect = source.aspect;
+    camera.near = source.near;
+    camera.far = source.far;
+    camera.zoom = source.zoom;
+    camera.filmGauge = source.filmGauge;
+    camera.filmOffset = source.filmOffset;
+    camera.matrixAutoUpdate = false;
+    camera.matrixWorldAutoUpdate = false;
+    camera.matrix.copy(source.matrix);
+    camera.matrixWorld.copy(source.matrixWorld);
+    camera.matrixWorldNeedsUpdate = false;
+    this.applyCoverageOffset(camera);
+    return camera;
+  }
+
+  private applyCoverageOffset(camera: PerspectiveCamera) {
+    const crop = this.coverageCrop;
+    camera.coordinateSystem = WebGPUCoordinateSystem;
+    if (crop == null || crop.width < 1 || crop.height < 1) {
+      camera.clearViewOffset();
+      return;
+    }
+    camera.setViewOffset(
+        this.drawingBufferSize.x,
+        this.drawingBufferSize.y,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height);
+  }
+
+  private syncPathTracerCamera() {
+    if (this.pathTracer == null || this.camera == null) {
+      return;
+    }
+    const pathTracerCamera = this.getPathTracerCamera();
+    pathTracerCamera.updateMatrixWorld();
+    if (this.cameraStateInitialized &&
+        this.lastCameraWorldMatrix.equals(pathTracerCamera.matrixWorld) &&
+        this.lastCameraProjectionMatrix.equals(
+            pathTracerCamera.projectionMatrix)) {
+      return;
+    }
+    this.pathTracer.setCamera(pathTracerCamera);
+    this.rememberCameraState(pathTracerCamera);
+  }
+
+  private syncTraceCoverage() {
+    if (!this.options.coverage || this.renderer == null || this.scene == null ||
+        this.camera == null || this.drawingBufferSize.x < 1 ||
+        this.drawingBufferSize.y < 1) {
+      this.coverageCrop = null;
+      this.coverageVisible = null;
+      this.coverageMeasure = null;
+      this.coverageKey = '';
+      return;
+    }
+
+    this.camera.updateMatrixWorld();
+    this.shadowCatcher?.updateMatrixWorld();
+    const buffer = this.drawingBufferSize;
+    const key = [
+      buffer.x,
+      buffer.y,
+      this.options.floor ? 1 : 0,
+      this.camera.matrixWorld.elements.join(','),
+      this.camera.projectionMatrix.elements.join(','),
+      this.shadowCatcher?.matrixWorld.elements.join(',') ?? '',
+      this.scene.target.matrixWorld.elements
+          .map((value) => Math.round(value * 1e3))
+          .join(','),
+      this.subjectCoverageSignature(),
+    ].join('|');
+    if (key === this.coverageKey) {
+      return;
+    }
+    this.coverageKey = key;
+
+    const rgba = this.renderCoverageMask(buffer.x, buffer.y);
+    const target = this.coverageTarget;
+    if (rgba == null || target == null) {
+      this.coverageCrop = null;
+      this.coverageVisible = null;
+      this.coverageMeasure = null;
+      return;
+    }
+    const measured = measureTraceCoverage(
+        rgba,
+        target.width,
+        target.height,
+        buffer.x,
+        buffer.y,
+        coverageMarginPixels(buffer.x, buffer.y));
+    // The raster mask can lock a strip of the subject: a restored BVH and a
+    // freshly built one do not hit the same pixels. Project the traceable
+    // bounds instead, so a cached load and an uncached load share one crop.
+    const projected = this.projectSubjectCrop(buffer.x, buffer.y);
+    if (projected != null) {
+      measured.crop = projected;
+      measured.tracedPixels = projected.width * projected.height;
+    }
+    this.coverageMeasure = measured;
+    this.coverageVisible = measured.crop;
+    this.coverageCrop = measured.crop;
+    // An empty read is usually the model not being ready yet. A read during
+    // the BVH build sees whichever meshes are still attached, and locking
+    // that crop makes a cached load (which finishes the build first) trace
+    // a different rectangle from an uncached load. Both cases remeasure.
+    if (measured.maskPixels === 0 || this.sceneBuildInFlight) {
+      this.coverageKey = '';
+    }
+  }
+
+  /**
+   * Meshes the subject crop is allowed to see. Shader materials, the
+   * environment model, and the soft-shadow planes paint solid white under
+   * the override material and stretch the crop. They stay out of the mask
+   * and out of this signature, so a cached load and an uncached load measure
+   * the same pixels once the traceable meshes are in the scene.
+   */
+  private projectSubjectCrop(fullWidth: number, fullHeight: number): TraceCrop|
+      null {
+    const camera = this.camera;
+    const scene = this.scene;
+    if (!(camera instanceof PerspectiveCamera) || scene == null ||
+        fullWidth < 1 || fullHeight < 1) {
+      return null;
+    }
+    camera.updateMatrixWorld();
+    scene.updateMatrixWorld(true);
+    const corner = new Vector3();
+    let minX = fullWidth;
+    let minY = fullHeight;
+    let maxX = 0;
+    let maxY = 0;
+    let count = 0;
+    scene.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || !object.visible || mesh.geometry == null ||
+          this.isExcludedFromSubjectCoverage(object)) {
+        return;
+      }
+      const position = mesh.geometry.getAttribute('position');
+      if (position == null || position.count < 1) {
+        return;
+      }
+      let lx0 = Infinity;
+      let ly0 = Infinity;
+      let lz0 = Infinity;
+      let lx1 = -Infinity;
+      let ly1 = -Infinity;
+      let lz1 = -Infinity;
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i);
+        const y = position.getY(i);
+        const z = position.getZ(i);
+        if (x < lx0) lx0 = x;
+        if (y < ly0) ly0 = y;
+        if (z < lz0) lz0 = z;
+        if (x > lx1) lx1 = x;
+        if (y > ly1) ly1 = y;
+        if (z > lz1) lz1 = z;
+      }
+      const xs = [lx0, lx1];
+      const ys = [ly0, ly1];
+      const zs = [lz0, lz1];
+      for (const x of xs) {
+        for (const y of ys) {
+          for (const z of zs) {
+            corner.set(x, y, z).applyMatrix4(mesh.matrixWorld).project(camera);
+            if (corner.z < -1 || corner.z > 1) {
+              continue;
+            }
+            const px = (corner.x * 0.5 + 0.5) * fullWidth;
+            const py = (1 - (corner.y * 0.5 + 0.5)) * fullHeight;
+            minX = Math.min(minX, px);
+            minY = Math.min(minY, py);
+            maxX = Math.max(maxX, px);
+            maxY = Math.max(maxY, py);
+            count++;
+          }
+        }
+      }
+    });
+    if (count === 0 || maxX <= minX || maxY <= minY) {
+      return null;
+    }
+    const margin = coverageMarginPixels(fullWidth, fullHeight);
+    const left = Math.max(0, Math.floor(minX - margin));
+    const top = Math.max(0, Math.floor(minY - margin));
+    const right = Math.min(fullWidth, Math.ceil(maxX + margin));
+    const bottom = Math.min(fullHeight, Math.ceil(maxY + margin));
+    const crop = {x: left, y: top, width: right - left, height: bottom - top};
+    if (crop.width < 1 || crop.height < 1 ||
+        crop.width * crop.height >= fullWidth * fullHeight * 0.92) {
+      return null;
+    }
+    return crop;
+  }
+
+  private isExcludedFromSubjectCoverage(object: Object3D): boolean {
+    if (this.isShadowReceiver(object)) {
+      return true;
+    }
+    if (this.shouldDetachFromTrace(object)) {
+      return true;
+    }
+    const environment = this.scene?.environmentRoot;
+    if (environment != null &&
+        (object === environment || this.containsObject(environment, object))) {
+      return true;
+    }
+    return false;
+  }
+
+  private subjectCoverageSignature(): string {
+    const scene = this.scene;
+    if (scene == null) {
+      return '';
+    }
+    const ids: string[] = [];
+    scene.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || !object.visible ||
+          this.isExcludedFromSubjectCoverage(object)) {
+        return;
+      }
+      ids.push(mesh.uuid);
+    });
+    ids.sort();
+    return ids.join(',');
+  }
+
+  private disableCoverageFrustumCulling(): () => void {
+    const changed: Array<{mesh: Mesh; frustumCulled: boolean}> = [];
+    this.scene?.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || mesh.frustumCulled === false) {
+        return;
+      }
+      changed.push({mesh, frustumCulled: mesh.frustumCulled});
+      mesh.frustumCulled = false;
+    });
+    return () => {
+      for (const entry of changed) {
+        entry.mesh.frustumCulled = entry.frustumCulled;
+      }
+    };
+  }
+
+  private hideExcludedCoverage(): () => void {
+    const hidden: Object3D[] = [];
+    this.scene?.traverse((object) => {
+      if (!object.visible || !this.isExcludedFromSubjectCoverage(object)) {
+        return;
+      }
+      object.visible = false;
+      hidden.push(object);
+    });
+    return () => {
+      for (const object of hidden) {
+        object.visible = true;
+      }
+    };
+  }
+
+  private renderCoverageMask(fullWidth: number, fullHeight: number): Uint8Array
+      |null {
+    const renderer = this.renderer;
+    const scene = this.scene;
+    const camera = this.camera;
+    if (renderer == null || scene == null || camera == null) {
+      return null;
+    }
+
+    const longest = Math.max(fullWidth, fullHeight);
+    const scale = longest > 480 ? 480 / longest : 1;
+    const maskWidth = Math.max(1, Math.round(fullWidth * scale));
+    const maskHeight = Math.max(1, Math.round(fullHeight * scale));
+    if (this.coverageTarget == null) {
+      this.coverageTarget = new WebGLRenderTarget(maskWidth, maskHeight);
+    } else if (
+        this.coverageTarget.width !== maskWidth ||
+        this.coverageTarget.height !== maskHeight) {
+      this.coverageTarget.setSize(maskWidth, maskHeight);
+    }
+    const pixelCount = maskWidth * maskHeight * 4;
+    if (this.coveragePixels == null ||
+        this.coveragePixels.length !== pixelCount) {
+      this.coveragePixels = new Uint8Array(pixelCount);
+    }
+
+    const previousTarget = renderer.getRenderTarget();
+    const previousAutoClear = renderer.autoClear;
+    const previousAlpha = renderer.getClearAlpha();
+    const previousBackground = scene.background;
+    const previousOverride = scene.overrideMaterial;
+    const layerMask = camera.layers.mask;
+    renderer.getClearColor(this.coverageClear);
+    renderer.getViewport(this.shadowViewport);
+
+    renderer.setRenderTarget(this.coverageTarget);
+    // The path tracer presents into the previous crop. Leaving that viewport
+    // in place clips the next mask to the strip, and the crop then locks there.
+    renderer.setViewport(0, 0, maskWidth, maskHeight);
+    renderer.setScissorTest(false);
+    renderer.setClearColor(0x000000, 1);
+    renderer.autoClear = true;
+    scene.background = null;
+    scene.overrideMaterial = this.coverageMaterial;
+    camera.layers.enable(PATH_TRACER_FLOOR_LAYER);
+    // The soft-shadow plane is not part of the trace. Painted solid, it
+    // stretches the crop from the product down to the near edge of the shadow.
+    const restoreShadowReceivers = this.hideShadowReceivers();
+    const restoreExcluded = this.hideExcludedCoverage();
+    const restoreCulling = this.disableCoverageFrustumCulling();
+    try {
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(
+          this.coverageTarget,
+          0,
+          0,
+          maskWidth,
+          maskHeight,
+          this.coveragePixels);
+    } finally {
+      restoreCulling();
+      restoreExcluded();
+      restoreShadowReceivers();
+      camera.layers.mask = layerMask;
+      scene.overrideMaterial = previousOverride;
+      scene.background = previousBackground;
+      renderer.setClearColor(this.coverageClear, previousAlpha);
+      renderer.autoClear = previousAutoClear;
+      renderer.setRenderTarget(previousTarget);
+      renderer.setViewport(
+          this.shadowViewport.x,
+          this.shadowViewport.y,
+          this.shadowViewport.z,
+          this.shadowViewport.w);
+    }
+    return this.coveragePixels;
   }
 
   private queueNextProgressiveRender() {
@@ -1139,33 +1876,670 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   private requestRender() {
     this.scene?.queueRender();
   }
-}
 
-function readRenderTargetDataURL(
-    renderer: WebGLRenderer,
-    renderTarget: WebGLRenderTarget,
-    width: number,
-    height: number,
-    fileType: string,
-    encoderOptions?: number): string {
-  const size = width * height * 4;
-  const pixels = new Uint8Array(size);
-  renderer.readRenderTargetPixels(renderTarget, 0, 0, width, height, pixels);
-
-  const flipped = new Uint8ClampedArray(size);
-  const rowBytes = width * 4;
-  for (let y = 0; y < height; y++) {
-    const source = (height - 1 - y) * rowBytes;
-    flipped.set(pixels.subarray(source, source + rowBytes), y * rowBytes);
+  private presentTrace() {
+    const pathTracer = this.pathTracer;
+    const renderer = this.renderer;
+    if (pathTracer == null || renderer == null) {
+      return;
+    }
+    if (this.isTraceRevealed()) {
+      this.advanceTraceFade();
+    } else {
+      this.traceOpacity = 0;
+    }
+    const stamp = this.options.softShadow &&
+        this.scene?.shadowMode === 'soft-shadow' && this.traceOpacity >= 1;
+    if (stamp) {
+      pathTracer.setOpacity(0);
+      this.drawTraceIntoCanvas();
+      renderer.resetState();
+      this.paintSoftShadow();
+      return;
+    }
+    pathTracer.setOpacity(this.traceOpacity);
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (context == null) {
-    throw new Error('Path tracer capture could not create a 2D canvas');
+  private isTraceRevealed(): boolean {
+    const pathTracer = this.pathTracer;
+    if (pathTracer == null) {
+      return false;
+    }
+    const cap = Math.max(1, this.options.samples);
+    const threshold = Math.max(1, Math.floor(this.options.samplesThreshold));
+    if (this.options.display === 'progressive') {
+      return pathTracer.sampleMin >= threshold ||
+          pathTracer.samples >= threshold;
+    }
+    if (this.options.display === 'before-denoise') {
+      return pathTracer.sampleMin >= cap;
+    }
+    if (this.options.denoise) {
+      return pathTracer.traceSettled || pathTracer.denoiseFailed;
+    }
+    return pathTracer.sampleMin >= cap;
   }
-  context.putImageData(new ImageData(flipped, width, height), 0, 0);
-  return canvas.toDataURL(fileType, encoderOptions);
+
+  private traceOpacityTarget(): number {
+    const working = Math.min(1, Math.max(0, this.options.opacity));
+    if (this.options.display === 'progressive' && this.pathTracer != null &&
+        !this.pathTracer.traceSettled) {
+      return working;
+    }
+    return 1;
+  }
+
+  private advanceTraceFade() {
+    const duration = Math.max(0, this.options.fadeSeconds) * 1000;
+    const target = this.traceOpacityTarget();
+    if (duration === 0) {
+      this.traceOpacity = target;
+      return;
+    }
+    const now = performance.now();
+    const delta =
+        this.lastFadeAt === 0 ? 0 : Math.min(100, now - this.lastFadeAt);
+    this.lastFadeAt = now;
+    if (this.traceOpacity < target) {
+      this.traceOpacity =
+          Math.min(target, this.traceOpacity + delta / duration);
+    } else if (this.traceOpacity > target) {
+      this.traceOpacity =
+          Math.max(target, this.traceOpacity - delta / duration);
+    }
+  }
+
+  // The traced canvas includes a denoise margin. Sample only the visible crop.
+  private cropPresentTexture() {
+    const texture = this.tracePresentTexture;
+    if (texture == null) {
+      return;
+    }
+    const traced = this.coverageCrop;
+    const visible = this.coverageVisible;
+    if (traced == null || visible == null || traced.width < 1 ||
+        traced.height < 1) {
+      texture.offset.set(0, 0);
+      texture.repeat.set(1, 1);
+      return;
+    }
+    const left = (visible.x - traced.x) / traced.width;
+    const bottom = ((traced.y + traced.height) - (visible.y + visible.height)) /
+        traced.height;
+    texture.offset.set(left, bottom);
+    texture.repeat.set(
+        visible.width / traced.width, visible.height / traced.height);
+  }
+
+  private drawTraceIntoCanvas() {
+    const pathTracer = this.pathTracer;
+    const renderer = this.renderer;
+    if (pathTracer == null || renderer == null) {
+      return;
+    }
+    if (this.tracePresentTexture == null ||
+        this.tracePresentTexture.image !== pathTracer.canvas) {
+      this.tracePresentQuad?.dispose();
+      this.tracePresentTexture?.dispose();
+      this.tracePresentTexture = new CanvasTexture(pathTracer.canvas);
+      this.tracePresentTexture.colorSpace = SRGBColorSpace;
+      const material = new MeshBasicMaterial({
+        map: this.tracePresentTexture,
+        depthTest: false,
+        depthWrite: false,
+      });
+      this.tracePresentQuad = new FullScreenQuad(material);
+    }
+    this.tracePresentTexture.needsUpdate = true;
+    this.cropPresentTexture();
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const crop = this.coverageVisible ?? this.coverageCrop;
+    renderer.getViewport(this.shadowViewport);
+    if (crop != null) {
+      const glY = this.drawingBufferSize.y - crop.y - crop.height;
+      renderer.setViewport(crop.x, glY, crop.width, crop.height);
+    }
+    this.tracePresentQuad?.render(renderer);
+    renderer.setViewport(
+        this.shadowViewport.x,
+        this.shadowViewport.y,
+        this.shadowViewport.z,
+        this.shadowViewport.w);
+    renderer.autoClear = autoClear;
+  }
+
+  private shouldFreezeRealtime(): boolean {
+    return this.options.freezeRealtime && !this.animationIsPlaying();
+  }
+
+  // The frozen realtime frame stays while the camera is still. A sidebar
+  // change that alters that picture drops it so the next frame draws once
+  // and freezes the new one.
+  private refreshFrozenRealtime() {
+    const scene = this.scene;
+    if (scene == null) {
+      return;
+    }
+    const environment = this.lastEnvironment as {uuid?: string} | null;
+    const background = this.lastBackground as {uuid?: string} | null;
+    const key = [
+      scene.exposure,
+      scene.toneMapping,
+      scene.shadowMode,
+      scene.shadowIntensity,
+      scene.shadowSoftness,
+      this.lastEnvironmentIntensity,
+      environment?.uuid ?? '',
+      background?.uuid ??
+          (this.lastBackground == null ? '' : String(this.lastBackground)),
+      this.lightVisibilityKey,
+    ].join('|');
+    if (this.realtimePictureKey !== '' && key !== this.realtimePictureKey) {
+      this.realtimeFrozen = false;
+    }
+    this.realtimePictureKey = key;
+  }
+
+  private animationIsPlaying(): boolean {
+    const element = this.scene?.element as {paused?: boolean} | undefined;
+    return element != null && element.paused === false;
+  }
+
+  private backdropKey(): string {
+    if (this.scene == null || this.scene.background != null ||
+        this.scene.element.skyboxImage) {
+      return '';
+    }
+    return pageBackdropKey(this.scene.element);
+  }
+
+  private syncLights() {
+    if (this.pathTracer == null || this.scene == null ||
+        this.sceneBuildInFlight) {
+      return;
+    }
+    const parts: string[] = [];
+    this.scene.traverse((object) => {
+      const light = object as {
+        isLight?: boolean;
+        uuid: string;
+        visible: boolean;
+        intensity?: number;
+        material?: {emissiveIntensity?: number; uuid: string;}|
+            Array<{emissiveIntensity?: number; uuid: string;}>;
+      };
+      if (light.isLight === true) {
+        parts.push(
+            `${light.uuid}:${light.visible ? 1 : 0}:${light.intensity ?? 0}`);
+      }
+      const materials = light.material == null ? [] :
+          Array.isArray(light.material)        ? light.material :
+                                                 [light.material];
+      for (const material of materials) {
+        if (material.emissiveIntensity == null) {
+          continue;
+        }
+        parts.push(`${material.uuid}:${material.emissiveIntensity}`);
+      }
+    });
+    const key = parts.join('|');
+    if (key === this.lightVisibilityKey) {
+      return;
+    }
+    const lightsChanged = this.lightVisibilityKey !== '';
+    this.lightVisibilityKey = key;
+    this.pathTracer.updateLights();
+    this.updateTracedMaterials();
+    if (lightsChanged) {
+      this.invalidatePathTracerCache('environment');
+    }
+  }
+
+  private bindInteraction(element: HTMLElement|null) {
+    if (this.interactionElement === element) {
+      return;
+    }
+    this.interactionElement?.removeEventListener(
+        'pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    this.interactionElement = element;
+    this.activePointers.clear();
+    if (element == null) {
+      return;
+    }
+    element.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+  }
+
+  private holdTraceAfterMotion() {
+    if (this.activePointers.size > 0) {
+      this.holdTraceUntil = Number.POSITIVE_INFINITY;
+      return;
+    }
+    this.holdTraceUntil = performance.now() + PATH_TRACER_SETTLE_MS;
+  }
+
+  /**
+   * Shader materials have no colour. They are detached while the scene is
+   * built, then restored, and a later material edit walks the live scene.
+   * Packing one of them reads `color.r` and throws before the retrace starts.
+   */
+  private updateTracedMaterials() {
+    const detached = this.detachUntraceable();
+    try {
+      this.pathTracer?.updateMaterials();
+    } finally {
+      this.restoreDetached(detached);
+    }
+  }
+
+  private detachUntraceable():
+      Array<{parent: Object3D; object: Object3D; index: number}> {
+    const scene = this.scene;
+    if (scene == null) {
+      return [];
+    }
+    const victims: Object3D[] = [];
+    scene.traverse((object) => {
+      if (victims.some(
+              (victim) => victim === object.parent ||
+                  this.containsObject(victim, object))) {
+        return;
+      }
+      if (this.shouldDetachFromTrace(object)) {
+        victims.push(object);
+      }
+    });
+    const detached: Array<{parent: Object3D; object: Object3D; index: number}> =
+        [];
+    for (const object of victims) {
+      const parent = object.parent;
+      if (parent == null) {
+        continue;
+      }
+      const index = parent.children.indexOf(object);
+      parent.remove(object);
+      detached.push({parent, object, index});
+    }
+    return detached;
+  }
+
+  private containsObject(root: Object3D, object: Object3D): boolean {
+    let parent = object.parent;
+    while (parent != null) {
+      if (parent === root) {
+        return true;
+      }
+      parent = parent.parent;
+    }
+    return false;
+  }
+
+  private shouldDetachFromTrace(object: Object3D): boolean {
+    if (this.isShadowReceiver(object)) {
+      return true;
+    }
+    const material = (object as Mesh).material as {color?: unknown} |
+        Array<{color?: unknown}>| undefined;
+    if (material == null) {
+      return false;
+    }
+    const list = Array.isArray(material) ? material : [material];
+    return list.some((entry) => entry != null && entry.color == null);
+  }
+
+  setPathTracerCacheFlags(flags: Partial<PathTracerCacheFlags>&{
+    enabled?: Partial<PathTracerCacheFlags['enabled']>;
+    load?: Partial<PathTracerCacheFlags['load']>;
+  }) {
+    const irradianceWas = this.pathTracerCache.flags.enabled.irradiance;
+    this.pathTracerCache.setFlags(flags);
+    // Turning a flag on must not compile or restore during the first trace.
+    // If that trace has already settled, record it now; nothing else will
+    // render until the camera moves.
+    if (!this.cacheRecorded) {
+      this.maybeRecordPathTracerCache();
+      return;
+    }
+    if (this.session != null) {
+      this.pushBvhCache(this.session);
+    }
+    if (!irradianceWas && this.pathTracerCache.flags.enabled.irradiance) {
+      this.irradianceFromFile = this.pathTracerCache.has('irradiance');
+    }
+    this.pushIrradiance();
+  }
+
+  getPathTracerCacheStatus(): {
+    flags: PathTracerCacheFlags,
+    sizes: Record<PathTracerCacheType, number>,
+    timings: PathTracerCacheTimings,
+    lastLoad: PathTracerCacheLoadResult|null,
+    fingerprint: PathTracerCacheFingerprint,
+    recorded: boolean,
+  } {
+    const session = this.session;
+    return {
+      flags: {
+        enabled: {...this.pathTracerCache.flags.enabled},
+        load: {...this.pathTracerCache.flags.load},
+        verifyFingerprint: this.pathTracerCache.flags.verifyFingerprint,
+      },
+      sizes: {
+        bvh: this.pathTracerCache.sizeOf('bvh'),
+        irradiance: this.pathTracerCache.sizeOf('irradiance') ||
+            (this.pathTracerCache.flags.enabled.irradiance ?
+                 this.irradianceGrid.byteLength :
+                 0),
+        materials: this.pathTracerCache.sizeOf('materials'),
+      },
+      timings: {
+        bvhBuildMs:
+            session?.bvhBuildMs ?? this.pathTracerCache.timings.bvhBuildMs,
+        bvhRestored: session?.bvhRestored ?? 0,
+        bvhBuilt: session?.bvhBuilt ?? 0,
+        firstSampleMs: session?.firstSampleMs ?? null,
+        convergedMs: session?.convergedMs ?? null,
+      },
+      lastLoad: this.pathTracerCache.lastLoad,
+      fingerprint: {...this.pathTracerCache.fingerprint},
+      recorded: this.cacheRecorded,
+    };
+  }
+
+  async exportPathTracerCache(types?: readonly PathTracerCacheType[]):
+      Promise<Blob> {
+    await this.captureLiveCaches();
+    const fingerprint = this.currentFingerprint();
+    this.pathTracerCache.fingerprint = fingerprint;
+    return this.pathTracerCache.exportBlob(fingerprint, types);
+  }
+
+  async loadPathTracerCache(
+      source: string|Blob|ArrayBuffer|Uint8Array,
+      request: PathTracerCacheLoadRequest = {},
+      ): Promise<PathTracerCacheLoadResult> {
+    const bytes = await cacheSourceBytes(source);
+    const fingerprint = this.currentFingerprint();
+    this.pathTracerCache.fingerprint = fingerprint;
+    const result = this.pathTracerCache.loadBytes(bytes, fingerprint, request);
+    if (!result.accepted) {
+      return result;
+    }
+    this.applyLoadedCache(result.applied);
+    return result;
+  }
+
+  clearPathTracerCache(types?: PathTracerCacheType|
+                       readonly PathTracerCacheType[]) {
+    const list =
+        types == null ? undefined : (Array.isArray(types) ? types : [types]);
+    this.pathTracerCache.clear(list);
+    this.cacheRecorded = false;
+    const cleared = list ?? (['bvh', 'irradiance', 'materials'] as const);
+    if (cleared.includes('bvh') && this.session != null) {
+      this.session.setBvhCache(null, this.pathTracerCache.flags.enabled.bvh);
+    }
+    if (cleared.includes('irradiance')) {
+      this.irradianceGrid = createIrradianceGrid();
+      this.irradianceFromFile = false;
+      this.irradianceGeneration++;
+      this.pushIrradiance();
+    }
+  }
+
+  invalidatePathTracerCache(reason: PathTracerCacheInvalidation):
+      PathTracerCacheType[] {
+    const cleared = this.pathTracerCache.invalidate(reason);
+    if (reason === 'geometry') {
+      this.cacheRecorded = false;
+      this.materialWatch = null;
+      this.materialWatchReady = false;
+    }
+    if (cleared.includes('irradiance')) {
+      this.irradianceGrid = createIrradianceGrid();
+      this.irradianceFromFile = false;
+      this.irradianceGeneration++;
+      this.pushIrradiance();
+    }
+    if (cleared.includes('bvh') && this.session != null) {
+      this.session.setBvhCache(null, false);
+    }
+    if (reason === 'material-swap' || reason === 'material-adjust') {
+      this.updateTracedMaterials();
+    }
+    return cleared;
+  }
+
+  private currentFingerprint(): PathTracerCacheFingerprint {
+    const element = this.scene?.element as {
+      src?: string;
+      environmentImage?: string;
+      skyboxImage?: string;
+    }
+    |undefined;
+    const geometry = this.scene == null ? '' : hashMeshPositions(this.scene);
+    const environment = [
+      element?.environmentImage ?? '',
+      element?.skyboxImage ?? '',
+      String(this.scene?.environmentIntensity ?? ''),
+      String(this.scene?.exposure ?? ''),
+    ].join('|');
+    const settings = [
+      this.options.bounces,
+      this.buildOptions.strategy,
+      this.buildOptions.maxLeafTris,
+      this.options.floor ? 1 : 0,
+      this.options.floorColor,
+      this.options.floorRoughness,
+      this.options.floorMetalness,
+      this.options.multipleImportanceSampling ? 1 : 0,
+      this.lightVisibilityKey,
+    ].join('|');
+    return {
+      glb: fnv1aHex(`${element?.src ?? ''}\n${geometry}`),
+      environment: fnv1aHex(environment),
+      settings: fnv1aHex(settings),
+    };
+  }
+
+  private cacheTypesEnabled(): boolean {
+    const enabled = this.pathTracerCache.flags.enabled;
+    return enabled.bvh || enabled.irradiance || enabled.materials;
+  }
+
+  private cachePendingFirstTrace(): boolean {
+    return !this.cacheRecorded && this.cacheTypesEnabled();
+  }
+
+  private maybeRecordPathTracerCache() {
+    if (!this.cachePendingFirstTrace() || this.session == null ||
+        this.scene == null || !this.session.traceSettled) {
+      return;
+    }
+    this.cacheRecorded = true;
+    this.captureBuiltCaches();
+    this.pushBvhCache(this.session);
+  }
+
+  private pushBvhCache(session: WebGPUPathTracerSession) {
+    const entry = this.pathTracerCache.get('bvh');
+    if (this.cachePendingFirstTrace() ||
+        !this.pathTracerCache.flags.enabled.bvh || entry == null) {
+      session.setBvhCache(null, false);
+      return;
+    }
+    session.setBvhCache(
+        decodeBvhRecords(entry.bytes), this.pathTracerCache.flags.enabled.bvh);
+  }
+
+  private pushIrradiance() {
+    const session = this.session;
+    if (session == null) {
+      return;
+    }
+    if (this.cachePendingFirstTrace() ||
+        !this.pathTracerCache.flags.enabled.irradiance) {
+      session.setIrradianceCache(null, this.irradianceGeneration);
+      return;
+    }
+    this.fitIrradianceBounds();
+    // A grid filled by a short trace is bright on the drawer fronts: hash
+    // slots collide and the early-out shades those faces from the grid
+    // instead of the lights. Keep writing the grid, but do not read it
+    // back into the beauty pass.
+    session.setIrradianceCache(
+        {
+          grid: this.irradianceGrid,
+          origin: this.irradianceMeta.origin,
+          cellSize: this.irradianceMeta.cellSize,
+          minSamples: this.irradianceMeta.minSamples,
+          read: false,
+          write: true,
+        },
+        this.irradianceGeneration);
+  }
+
+  private fitIrradianceBounds() {
+    if (this.irradianceFromFile || this.scene == null) {
+      return;
+    }
+    const box = new Box3().setFromObject(this.scene);
+    if (box.isEmpty()) {
+      return;
+    }
+    const fit = gridForBounds(
+        [box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
+    if (fit.cellSize === this.irradianceMeta.cellSize &&
+        fit.origin[0] === this.irradianceMeta.origin[0] &&
+        fit.origin[1] === this.irradianceMeta.origin[1] &&
+        fit.origin[2] === this.irradianceMeta.origin[2]) {
+      return;
+    }
+    this.irradianceMeta = {
+      ...this.irradianceMeta,
+      origin: fit.origin,
+      cellSize: fit.cellSize,
+    };
+    this.irradianceGeneration++;
+  }
+
+  private applyLoadedCache(applied: readonly PathTracerCacheType[]) {
+    // The host handed us a file. Use it on the rebuild instead of waiting
+    // to record the first trace over the top of it.
+    this.cacheRecorded = true;
+    if (applied.includes('bvh')) {
+      this.clearGeometryBounds();
+      this.markSceneDirty();
+    }
+    if (applied.includes('irradiance')) {
+      const entry = this.pathTracerCache.get('irradiance');
+      if (entry != null) {
+        const decoded = decodeIrradiancePayload(
+            entry.bytes, entry.meta as Partial<IrradianceGridMeta>);
+        this.irradianceGrid = decoded.grid;
+        this.irradianceMeta = decoded.meta;
+        this.irradianceFromFile = true;
+        this.irradianceGeneration++;
+        this.pushIrradiance();
+      }
+    }
+    if (applied.includes('materials')) {
+      this.materialWatch = null;
+      this.materialWatchReady = false;
+    }
+  }
+
+  private captureBuiltCaches(stamp = true) {
+    const started = performance.now();
+    if (this.scene == null || this.cachePendingFirstTrace()) {
+      return;
+    }
+    if (this.pathTracerCache.flags.enabled.bvh) {
+      const records = captureSceneBvh(this.scene);
+      this.pathTracerCache.set(
+          'bvh', encodeBvhRecords(records), {meshes: records.length});
+    }
+    if (this.pathTracerCache.flags.enabled.materials) {
+      const records = collectMaterialRecords(this.scene);
+      this.pathTracerCache.set(
+          'materials', encodeMaterialRecords(records), {count: records.length});
+    }
+    this.fitIrradianceBounds();
+    this.pushIrradiance();
+    if (!stamp || this.session == null) {
+      return;
+    }
+    if (this.session.prepStartedAt == null) {
+      this.session.prepStartedAt = started;
+    }
+    this.session.prepFinishedAt = performance.now();
+  }
+
+  private async captureLiveCaches() {
+    this.captureBuiltCaches(false);
+    if (!this.pathTracerCache.flags.enabled.irradiance ||
+        this.session == null) {
+      return;
+    }
+    const read = await this.session.readIrradianceGrid();
+    if (read != null) {
+      const grid = createIrradianceGrid(this.irradianceMeta.slots);
+      grid.set(read.subarray(0, grid.length));
+      this.irradianceGrid = grid;
+    }
+    const encoded =
+        encodeIrradiancePayload(this.irradianceGrid, this.irradianceMeta);
+    this.pathTracerCache.set('irradiance', encoded.bytes, {...encoded.meta});
+  }
+
+  private syncMaterialWatch() {
+    if (this.scene == null || this.sceneBuildInFlight) {
+      return;
+    }
+    const next = sampleMaterialWatch(this.scene);
+    if (!this.materialWatchReady || this.materialWatch == null) {
+      this.materialWatch = next;
+      this.materialWatchReady = true;
+      return;
+    }
+    const delta = diffMaterialWatch(this.materialWatch, next);
+    this.materialWatch = next;
+    if (delta != null) {
+      this.invalidatePathTracerCache(delta);
+    }
+  }
+
+  private restoreDetached(
+      detached: Array<{parent: Object3D; object: Object3D; index: number}>) {
+    for (let i = detached.length - 1; i >= 0; i--) {
+      const {parent, object, index} = detached[i];
+      object.parent = parent;
+      const clamped = Math.min(Math.max(0, index), parent.children.length);
+      parent.children.splice(clamped, 0, object);
+    }
+  }
 }
+
+const cacheSourceBytes = async(
+    source: string|Blob|ArrayBuffer|Uint8Array,
+    ): Promise<Uint8Array> => {
+  if (typeof source === 'string') {
+    const response = await fetch(source);
+    if (!response.ok) {
+      throw new Error(
+          `Path tracer cache ${source} responded with ${response.status}.`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  if (source instanceof Uint8Array) {
+    return source;
+  }
+  if (source instanceof ArrayBuffer) {
+    return new Uint8Array(source);
+  }
+  return new Uint8Array(await source.arrayBuffer());
+};

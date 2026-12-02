@@ -59,6 +59,21 @@ export const openPathTracerBvhWorker = async(
   return new Worker(blobUrl);
 };
 
+const installTypedArray = (
+    attribute: BufferAttribute,
+    next: ArrayBufferView,
+    ): boolean => {
+  const current = attribute.array;
+  const nextLength = (next as unknown as {length: number}).length;
+  if (current.constructor !== next.constructor ||
+      current.length !== nextLength) {
+    return false;
+  }
+  (current as Uint16Array).set(next as Uint16Array);
+  attribute.needsUpdate = true;
+  return true;
+};
+
 interface BVHWorkerResponse {
   error?: string|null;
   serialized?: {
@@ -170,20 +185,20 @@ export class PathTracerBVHWorker implements PathTracerBVHGenerator {
             ...options,
           } as {setBoundingBox?: boolean};
           const positionAttribute =
-              geometry.attributes.position as {array: ArrayBufferView};
-          if (position != null) {
-            positionAttribute.array = position;
+              geometry.attributes.position as BufferAttribute;
+          if (position != null &&
+              !installTypedArray(positionAttribute, position)) {
+            geometry.setAttribute(
+                'position',
+                new BufferAttribute(
+                    position as Float32Array, positionAttribute.itemSize,
+                    positionAttribute.normalized));
           }
           if (serialized.index) {
-            if (geometry.index) {
-              (geometry.index as {array: ArrayLike<number>}).array =
-                  serialized.index;
-            } else {
-              geometry.setIndex(new BufferAttribute(
-                  serialized.index as unknown as
-                      ConstructorParameters<typeof BufferAttribute>[0],
-                  1,
-                  false));
+            const nextIndex = serialized.index as Uint16Array | Uint32Array;
+            if (geometry.index == null ||
+                !installTypedArray(geometry.index as BufferAttribute, nextIndex)) {
+              geometry.setIndex(new BufferAttribute(nextIndex, 1, false));
             }
           }
           if (boundsOptions.setBoundingBox !== false) {
@@ -203,9 +218,15 @@ export class PathTracerBVHWorker implements PathTracerBVHGenerator {
         }
       };
 
-      const index = geometry.index ? geometry.index.array : null;
-      const position = geometry.attributes.position.array;
-      const transferable = [position];
+      // Copy before transfer. postMessage neuters the underlying buffer,
+      // and a glTF attribute can share that buffer with normals and uvs.
+      // A render during the build would then upload a zero-length array.
+      const sourceIndex = geometry.index ? geometry.index.array : null;
+      const sourcePosition = geometry.attributes.position.array;
+      const index = sourceIndex == null ? null :
+                                         (sourceIndex as Uint16Array).slice();
+      const position = (sourcePosition as Float32Array).slice();
+      const transferable: ArrayBufferView[] = [position];
       if (index) {
         transferable.push(index);
       }

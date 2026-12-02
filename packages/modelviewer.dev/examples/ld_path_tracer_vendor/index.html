@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<!-- Local copy of three-gpu-pathtracer v0.0.27 example/index.html.
+     The canvas is a fixed square (640, or ?size= from 500 to 1000). -->
+<html>
+	<head>
+		<title>PBR Path Tracing</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+
+		<style>
+			html, body {
+				margin: 0;
+				padding: 0;
+				background-color: #111;
+			}
+
+			.checkerboard {
+				background-image:
+					linear-gradient(45deg, #222 25%, transparent 25%),
+					linear-gradient(-45deg, #222 25%, transparent 25%),
+					linear-gradient(45deg, transparent 75%, #222 75%),
+					linear-gradient(-45deg, transparent 75%, #222 75%);
+				background-size: 20px 20px;
+				background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+			}
+
+			#drop-zone {
+				position: absolute;
+				top: 0;
+				left: 0;
+				width: 100%;
+				height: 100%;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				text-align: center;
+				font-family: 'Courier New', Courier, monospace;
+				color: white;
+				font-size: 24px;
+				box-sizing: border-box;
+				border: 12px solid white;
+				background: rgba(0, 0, 0, 0.5);
+				pointer-events: none;
+			}
+
+			#drop-zone.hidden {
+				display: none;
+			}
+
+			/* ?sidebar=0 removes the gui, stats, and loader instead of parking them beside the square. */
+			html.embed,
+			html.embed body {
+				background: #ffffff;
+				height: var(--frame-size, 640px);
+				overflow: hidden;
+				width: var(--frame-size, 640px);
+			}
+
+			html.embed .lil-gui,
+			html.embed .description,
+			html.embed .loader-container {
+				display: none !important;
+			}
+
+			/* Keep chrome beside or below the square so a matching iframe shows only the canvas. */
+			.lil-gui {
+				left: calc(var(--frame-size, 640px) + 12px) !important;
+				right: auto !important;
+				top: 0 !important;
+			}
+
+			.description,
+			.loader-container {
+				bottom: auto !important;
+				top: calc(var(--frame-size, 640px) + 4px) !important;
+			}
+		</style>
+
+		<script>
+			if ( new URLSearchParams( location.search ).get( 'sidebar' ) === '0' ) {
+
+				document.documentElement.classList.add( 'embed' );
+
+			}
+		</script>
+	</head>
+	<body>
+		<div id="drop-zone" class="hidden">Drop a GLTF, GLB, DAE, or MPD file here</div>
+		<script src="./bundle.js" type="module"></script>
+	</body>
+</html>

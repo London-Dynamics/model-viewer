@@ -1,0 +1,517 @@
+<!--
+/*
+* Copyright 2026 London Dynamics. All Rights Reserved.
+* Licensed under the Apache License, Version 2.0 (the 'License');
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an 'AS IS' BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+-->
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>Path tracer side by side</title>
+    <meta charset="utf-8" />
+    <meta
+      name="description"
+      content="model-viewer and the three-gpu-pathtracer 0.0.27 demo, side by side, with no sidebars."
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        --frame-size: 640px;
+      }
+
+      html,
+      body {
+        background: #ffffff;
+        margin: 0;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+      }
+
+      header {
+        align-items: center;
+        display: flex;
+        font: 13px/1.2 ui-sans-serif, system-ui, sans-serif;
+        gap: 8px;
+        padding: 12px;
+      }
+
+      header label {
+        align-items: center;
+        display: flex;
+        gap: 8px;
+      }
+
+      #size,
+      #vendor-source {
+        font: inherit;
+      }
+
+      #frames {
+        column-gap: 16px;
+        display: flex;
+        padding: 0 12px 12px;
+        width: max-content;
+      }
+
+      .column {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .label,
+      .timing {
+        font: 13px/1.2 ui-sans-serif, system-ui, sans-serif;
+        margin: 0;
+      }
+
+      .timing {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .grade {
+        display: flex;
+        flex-direction: column;
+        font: 13px/1.2 ui-sans-serif, system-ui, sans-serif;
+        gap: 4px;
+      }
+
+      .grade label {
+        align-items: center;
+        display: grid;
+        gap: 8px;
+        grid-template-columns: 72px 1fr 44px;
+      }
+
+      .grade input {
+        width: 100%;
+      }
+
+      .grade output {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      .frame {
+        border: 1px solid #111;
+        box-sizing: content-box;
+        height: var(--frame-size);
+        width: var(--frame-size);
+      }
+
+      iframe,
+      .frame img {
+        border: 0;
+        display: block;
+        height: 100%;
+        width: 100%;
+      }
+
+      iframe {
+        background: #ffffff;
+      }
+
+      .frame img {
+        background: #ffffff;
+        object-fit: contain;
+      }
+
+      .frame > [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body id="pair">
+    <header>
+      <label>
+        Size
+        <select id="size">
+          <option value="500">500×500</option>
+          <option value="640">640×640</option>
+          <option value="800">800×800</option>
+          <option value="1000">1000×1000</option>
+          <option value="fit">Fit screen</option>
+        </select>
+      </label>
+    </header>
+    <div id="frames">
+      <section class="column">
+        <p class="label">LD</p>
+        <div class="frame">
+          <iframe
+            id="ours"
+            title="LD path tracer"
+            allow="webgpu"
+          ></iframe>
+        </div>
+        <p class="timing" id="ours-timing">0.00s</p>
+        <div class="grade" id="ours-controls">
+          <label>
+            Intensity
+            <input id="intensity" type="range" min="0" max="4" step="0.01" value="0" />
+            <output id="intensity-value">0.00</output>
+          </label>
+          <label>
+            Exposure
+            <input id="exposure" type="range" min="0" max="4" step="0.01" value="0.6" />
+            <output id="exposure-value">0.60</output>
+          </label>
+          <label>
+            Turn
+            <input id="turn" type="range" min="-180" max="180" step="1" value="-30" />
+            <output id="turn-value">-30</output>
+          </label>
+        </div>
+      </section>
+      <section class="column">
+        <p class="label">
+          <select id="vendor-source" aria-label="Vendor box">
+            <option value="reference" selected>Reference</option>
+            <option value="vendor">Vendor</option>
+          </select>
+        </p>
+        <div class="frame">
+          <img
+            id="reference"
+            alt="Blender reference render"
+            src="../ld_path_tracer_assets/puzzle-reference.jpg"
+          />
+          <iframe
+            id="vendor"
+            title="three-gpu-pathtracer demo"
+            allow="webgpu"
+            hidden
+          ></iframe>
+        </div>
+        <p class="timing" id="vendor-timing">94 seconds</p>
+      </section>
+    </div>
+    <script type="module">
+      const SIZE_MIN = 200;
+      const SIZE_MAX = 4096;
+      const PRESETS = new Set(['500', '640', '800', '1000']);
+      const REFERENCE_TIME = '94 seconds';
+      const sizeSelect = document.querySelector('#size');
+      const sourceSelect = document.querySelector('#vendor-source');
+      const ours = document.querySelector('#ours');
+      const vendor = document.querySelector('#vendor');
+      const reference = document.querySelector('#reference');
+      const intensityInput = document.querySelector('#intensity');
+      const exposureInput = document.querySelector('#exposure');
+      const turnInput = document.querySelector('#turn');
+      const intensityValue = document.querySelector('#intensity-value');
+      const exposureValue = document.querySelector('#exposure-value');
+      const turnValue = document.querySelector('#turn-value');
+      const clocks = {
+        ours: {start: 0, done: null, ready: false, awaitingSample: false},
+        vendor: {start: 0, done: null, ready: false, awaitingSample: false},
+      };
+
+      const readTiming = (frame) => {
+        try {
+          return frame.contentWindow?.__pathTraceTiming ?? null;
+        } catch {
+          return null;
+        }
+      };
+
+      const formatSeconds = (ms) => `${(ms / 1000).toFixed(2)}s`;
+
+      const showingReference = () => sourceSelect.value === 'reference';
+
+      const paintTiming = (key, now) => {
+        if (key === 'vendor' && showingReference()) {
+          document.querySelector('#vendor-timing').textContent = REFERENCE_TIME;
+          return;
+        }
+        const clock = clocks[key];
+        const status = clock.ready ? readTiming(key === 'ours' ? ours : vendor) : null;
+        const maxSamples = status?.maxSamples ?? 0;
+        const samples = Math.max(0, Math.floor(status?.samples ?? 0));
+        const settled = status?.settled === true;
+        // The first load stays on the clock until it settles. A later camera
+        // move clears that trace and samples from zero again; measure the
+        // new trace from its first sample, not from the orbit gesture.
+        if (clock.done != null && status && !settled && maxSamples > 0 &&
+            samples < maxSamples) {
+          clock.done = null;
+          clock.holdSettled = true;
+          clock.awaitingSample = true;
+          clock.start = now;
+        }
+        if (clock.awaitingSample) {
+          clock.start = now;
+          if (samples > 0) {
+            clock.awaitingSample = false;
+            clock.holdSettled = false;
+          }
+        }
+        if (clock.holdSettled && maxSamples > 0 && samples < maxSamples) {
+          clock.holdSettled = false;
+        }
+        if (!clock.holdSettled && settled && clock.done == null) {
+          clock.done = now;
+        }
+        const elapsed = (clock.done ?? now) - clock.start;
+        const node = document.querySelector(`#${key}-timing`);
+        if (clock.done != null) {
+          node.textContent = formatSeconds(elapsed);
+          return;
+        }
+        node.textContent = maxSamples > 0 ?
+            `${formatSeconds(elapsed)} · ${Math.min(samples, maxSamples)}/${maxSamples}` :
+            formatSeconds(elapsed);
+      };
+
+      const formatGrade = (value) => Number(value).toFixed(2);
+
+      const yawDegrees = (orientation) => {
+        const yaw = String(orientation || '0deg 0deg 0deg').trim().split(/\s+/)[2] || '0deg';
+        if (yaw.endsWith('rad')) {
+          return Number(yaw.slice(0, -3)) * 180 / Math.PI;
+        }
+        return Number.parseFloat(yaw);
+      };
+
+      let turnTouched = false;
+
+      const syncTurn = () => {
+        const viewer = ours.contentDocument?.querySelector('#viewer');
+        if (viewer == null || turnTouched) {
+          return;
+        }
+        const yaw = yawDegrees(viewer.getAttribute('orientation'));
+        if (!Number.isFinite(yaw)) {
+          return;
+        }
+        turnInput.value = String(Math.round(yaw));
+        turnValue.textContent = String(Math.round(yaw));
+      };
+
+      const applyTurn = () => {
+        const yaw = Number(turnInput.value);
+        turnValue.textContent = String(Math.round(yaw));
+        const viewer = ours.contentDocument?.querySelector('#viewer');
+        if (viewer == null) {
+          return;
+        }
+        const orbit = viewer.getAttribute('camera-orbit');
+        const target = viewer.getAttribute('camera-target');
+        const terms = String(viewer.orientation || '0deg 0deg 0deg').trim().split(/\s+/);
+        const roll = terms[0] || '0deg';
+        const pitch = terms[1] || '0deg';
+        viewer.setAttribute('orientation', `${roll} ${pitch} ${yaw}deg`);
+        if (viewer.getAttribute('camera-orbit') !== orbit) {
+          viewer.setAttribute('camera-orbit', orbit);
+        }
+        if (viewer.getAttribute('camera-target') !== target) {
+          viewer.setAttribute('camera-target', target);
+        }
+        if (clocks.ours.ready) {
+          restartOursClock();
+        }
+      };
+
+      const restartOursClock = () => {
+        clocks.ours.start = performance.now();
+        clocks.ours.done = null;
+        clocks.ours.holdSettled = true;
+        document.querySelector('#ours-timing').textContent = '0.00s';
+      };
+
+      const applyGrade = () => {
+        const intensity = Number(intensityInput.value);
+        const exposure = Number(exposureInput.value);
+        intensityValue.textContent = formatGrade(intensity);
+        exposureValue.textContent = formatGrade(exposure);
+        const viewer = ours.contentDocument?.querySelector('#viewer');
+        if (viewer == null) {
+          return;
+        }
+        if (viewer.environmentIntensity !== intensity) {
+          viewer.environmentIntensity = intensity;
+          if (clocks.ours.ready) {
+            restartOursClock();
+          }
+        }
+        if (viewer.exposure !== exposure) {
+          viewer.exposure = exposure;
+        }
+      };
+
+      const watchTiming = (frame, key) => {
+        frame.addEventListener('load', () => {
+          clocks[key].ready = true;
+          if (key !== 'ours') {
+            return;
+          }
+          applyGrade();
+          const viewer = ours.contentDocument?.querySelector('#viewer');
+          if (viewer == null) {
+            return;
+          }
+          const alignTurn = () => {
+            if (turnTouched) {
+              applyTurn();
+              return;
+            }
+            syncTurn();
+          };
+          if (viewer.loaded) {
+            alignTurn();
+          }
+          viewer.addEventListener('load', alignTurn);
+        });
+      };
+      watchTiming(ours, 'ours');
+      watchTiming(vendor, 'vendor');
+
+      const resetClock = (key) => {
+        clocks[key].start = performance.now();
+        clocks[key].done = null;
+        clocks[key].ready = false;
+        document.querySelector(`#${key}-timing`).textContent = '0.00s';
+      };
+      const query = new URLSearchParams(location.search);
+      const requested = query.get('size');
+      if (requested === 'fit') {
+        sizeSelect.value = 'fit';
+      } else if (PRESETS.has(requested)) {
+        sizeSelect.value = requested;
+      } else if (requested && Number.isFinite(Number(requested)) && Number(requested) > 0) {
+        const option = document.createElement('option');
+        option.value = String(Math.round(Number(requested)));
+        option.textContent = `${option.value}×${option.value}`;
+        sizeSelect.insertBefore(option, sizeSelect.firstChild);
+        sizeSelect.value = option.value;
+      } else {
+        sizeSelect.value = '640';
+      }
+
+      const clamp = (value) =>
+          Math.round(Math.min(SIZE_MAX, Math.max(SIZE_MIN, value)));
+
+      const fitSize = () => {
+        const header = document.querySelector('header').offsetHeight;
+        const label = document.querySelector('.label').offsetHeight;
+        const frames = document.querySelector('#frames');
+        const framesStyle = getComputedStyle(frames);
+        const columnStyle = getComputedStyle(document.querySelector('.column'));
+        const gap = parseFloat(framesStyle.columnGap || framesStyle.gap) || 0;
+        const padLeft = parseFloat(framesStyle.paddingLeft) || 0;
+        const padRight = parseFloat(framesStyle.paddingRight) || 0;
+        const padBottom = parseFloat(framesStyle.paddingBottom) || 0;
+        const columnGap = parseFloat(columnStyle.rowGap || columnStyle.gap) || 0;
+        const timing = document.querySelector('.timing').offsetHeight;
+        const controls = document.querySelector('#ours-controls').offsetHeight;
+        const borderX = 4;
+        const borderY = 2;
+        const widthBudget = window.innerWidth - padLeft - padRight - gap - borderX;
+        const heightBudget = window.innerHeight - header - label - timing - controls -
+            columnGap * 3 - padBottom - borderY;
+        return clamp(Math.min(widthBudget / 2, heightBudget));
+      };
+
+      const framePixels = () => sizeSelect.value === 'fit' ?
+          fitSize() :
+          clamp(Number(sizeSelect.value));
+
+      let applied = '';
+      let vendorApplied = '';
+      const childSearch = () => {
+        const childQuery = new URLSearchParams();
+        childQuery.set('sidebar', '0');
+        childQuery.set('size', String(framePixels()));
+        const model = new URLSearchParams(location.search).get('model');
+        if (model) {
+          childQuery.set('model', model);
+        }
+        return childQuery.toString();
+      };
+
+      const loadVendor = () => {
+        const search = childSearch();
+        if (search === vendorApplied && vendor.src) {
+          return;
+        }
+        vendorApplied = search;
+        resetClock('vendor');
+        vendor.src = `../ld_path_tracer_vendor/index.html?${search}`;
+      };
+
+      const showVendorSource = () => {
+        const referenceMode = showingReference();
+        reference.hidden = !referenceMode;
+        vendor.hidden = referenceMode;
+        if (referenceMode) {
+          document.querySelector('#vendor-timing').textContent = REFERENCE_TIME;
+          return;
+        }
+        loadVendor();
+      };
+
+      const applyFrames = () => {
+        const pixels = framePixels();
+        document.documentElement.style.setProperty('--frame-size', `${pixels}px`);
+        const search = childSearch();
+        if (search !== applied) {
+          applied = search;
+          resetClock('ours');
+          ours.src = `../ld_path_tracer_upstream/index.html?${search}`;
+        }
+        if (!showingReference()) {
+          loadVendor();
+        }
+      };
+
+      const tick = (now) => {
+        paintTiming('ours', now);
+        paintTiming('vendor', now);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+
+      intensityInput.addEventListener('input', applyGrade);
+      exposureInput.addEventListener('input', applyGrade);
+      turnInput.addEventListener('input', () => {
+        turnTouched = true;
+        applyTurn();
+      });
+
+      sourceSelect.addEventListener('change', showVendorSource);
+
+      sizeSelect.addEventListener('change', () => {
+        const url = new URL(location.href);
+        url.searchParams.set('size', sizeSelect.value);
+        history.replaceState({}, '', url);
+        applyFrames();
+      });
+
+      let resizeTimer = 0;
+      window.addEventListener('resize', () => {
+        if (sizeSelect.value !== 'fit') {
+          return;
+        }
+        document.documentElement.style.setProperty('--frame-size', `${fitSize()}px`);
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(applyFrames, 200);
+      });
+
+      applyFrames();
+    </script>
+  </body>
+</html>
