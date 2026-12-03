@@ -83,16 +83,16 @@ suite('path tracer render scale', () => {
   });
 
   test(
-      'caps the requested pixel ratio at 4 and the target at maxTextureSize',
+      'caps the requested pixel ratio at 8 and the target at maxTextureSize',
       () => {
         expect(resolvePathTracerRenderScale({
           ...base,
-          pixelRatio: 8,
+          pixelRatio: 16,
           devicePixelRatio: 1,
         })).to.deep.equal({
-          renderScale: 4,
-          width: 400,
-          height: 200,
+          renderScale: 8,
+          width: 800,
+          height: 400,
         });
 
         const capped = resolvePathTracerRenderScale({

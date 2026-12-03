@@ -228,7 +228,7 @@ export interface PathTracerOptions {
   renderScale: number;
   /**
    * 0 uses the screen pixel ratio. Larger values trace at least that many
-   * pixels per CSS pixel, capped at 4 and at maxTextureSize.
+   * pixels per CSS pixel, capped at 8 and at maxTextureSize.
    */
   pixelRatio: number;
   tiles: Vector2;

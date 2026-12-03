@@ -226,6 +226,11 @@ const applyTracer = () => {
   }
   viewer.setAttribute('path-tracer-bounces', String(params.maxBounces));
   viewer.setAttribute('path-tracer-render-scale', String(params.renderScale));
+  const requestedPixelRatio = Number(pageQuery.get('pixelRatio'));
+  if (Number.isFinite(requestedPixelRatio) && requestedPixelRatio > 0) {
+    viewer.setAttribute(
+        'path-tracer-pixel-ratio', String(Math.min(8, requestedPixelRatio)));
+  }
   viewer.setAttribute('path-tracer-samples', String(Math.max(1, params.maxSamples)));
   viewer.setAttribute('path-tracer-random', randomName(params.randomStrategy));
   if (params.upscale) {
@@ -271,30 +276,68 @@ const applyCamera = (model) => {
   }
 };
 
+let lightsReadyGeneration = -1;
+
+// Model load sets every light's visible flag from the lights attribute, which
+// is off. The studio rig is not one of those model lights. If it was attached
+// before that pass, the tracer (environment intensity 0) draws a black model.
+const revealPathTracerRig = () => {
+  const sceneSymbol = Object.getOwnPropertySymbols(viewer).find(
+      (symbol) => String(symbol) === 'Symbol(scene)');
+  const scene = sceneSymbol != null ? viewer[sceneSymbol] : null;
+  scene?.traverse((object) => {
+    if (object.isLight === true &&
+        object.parent?.name === 'path-tracer-light-rig') {
+      object.visible = true;
+    }
+  });
+};
+
+const releaseInitialTrace = (generation) => {
+  if (generation !== lightGeneration || lightsReadyGeneration !== generation) {
+    return;
+  }
+  // `loaded` flips when the model is in the scene, before the deferred load
+  // event. Sampling before that, or before the rig is attached, traces once
+  // and then starts over. Revealing the rig here is after that load pass.
+  if (!viewer.loaded || params.pause) {
+    return;
+  }
+  revealPathTracerRig();
+  viewer.removeAttribute('path-tracer-paused');
+};
+
 const applyStudioLights = async (model, generation) => {
-  if (typeof viewer.setPathTracerLightRig !== 'function') {
-    return;
+  try {
+    if (typeof viewer.setPathTracerLightRig !== 'function') {
+      return;
+    }
+    if (model?.lights == null) {
+      viewer.setPathTracerLightRig(null);
+      return;
+    }
+    const response = await fetch(model.lights);
+    if (generation !== lightGeneration) {
+      return;
+    }
+    if (!response.ok) {
+      viewer.setPathTracerLightRig(null);
+      return;
+    }
+    const rig = await response.json();
+    if (generation !== lightGeneration) {
+      return;
+    }
+    viewer.setPathTracerLightRig(rig);
+    lightsApplied = true;
+    cacheAfter = performance.now();
+    drawLightOverlay();
+  } finally {
+    if (generation === lightGeneration) {
+      lightsReadyGeneration = generation;
+      releaseInitialTrace(generation);
+    }
   }
-  if (model?.lights == null) {
-    viewer.setPathTracerLightRig(null);
-    return;
-  }
-  const response = await fetch(model.lights);
-  if (generation !== lightGeneration) {
-    return;
-  }
-  if (!response.ok) {
-    viewer.setPathTracerLightRig(null);
-    return;
-  }
-  const rig = await response.json();
-  if (generation !== lightGeneration) {
-    return;
-  }
-  viewer.setPathTracerLightRig(rig);
-  lightsApplied = true;
-  cacheAfter = performance.now();
-  drawLightOverlay();
 };
 
 const showLightOverlay = pageQuery.has('overlay');
@@ -466,6 +509,7 @@ const applyModel = (model) => {
   lightGeneration += 1;
   cacheSaveStarted = false;
   lightsApplied = false;
+  viewer.setAttribute('path-tracer-paused', '');
   if (typeof viewer.setPathTracerLightRig === 'function') {
     viewer.setPathTracerLightRig(null);
   }
@@ -497,6 +541,7 @@ const applyModel = (model) => {
   applyStage();
   applyBackground();
   applyTracer();
+  void applyStudioLights(model, lightGeneration);
   setStatus([model.credit, ...notesFor(model)].filter(Boolean).join(' '));
   syncVendor();
   refreshGui();
@@ -671,12 +716,8 @@ window.addEventListener('popstate', () => {
   applyModel(modelByName(params.model));
 });
 
-viewer.addEventListener('load', () => {
-  const orientation = singleAxisOrientation(currentModel?.rotation);
-  viewer.setAttribute('orientation', orientation ?? '0deg 0deg 0deg');
-  applyCamera(currentModel);
-  const generation = lightGeneration;
-  void applyStudioLights(currentModel, generation);
+viewer.addEventListener('before-render', () => {
+  releaseInitialTrace(lightGeneration);
 });
 
 viewer.addEventListener('error', () => {

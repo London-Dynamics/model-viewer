@@ -21,7 +21,7 @@
  */
 export const MIN_PATH_TRACER_RENDER_SCALE = 0.1;
 export const MAX_PATH_TRACER_RENDER_SCALE = 1;
-export const MAX_PATH_TRACER_PIXEL_RATIO = 4;
+export const MAX_PATH_TRACER_PIXEL_RATIO = 8;
 
 export interface PathTracerScaleInput {
   renderScale: number;

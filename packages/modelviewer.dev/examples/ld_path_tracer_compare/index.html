@@ -56,8 +56,18 @@
       }
 
       #size,
+      #trace-resolution,
+      #trace-resolution-mode,
       #vendor-source {
         font: inherit;
+      }
+
+      #trace-resolution {
+        width: 6.5em;
+      }
+
+      #trace-resolution-value {
+        font-variant-numeric: tabular-nums;
       }
 
       #frames {
@@ -154,6 +164,15 @@
           <option value="fit">Fit screen</option>
         </select>
       </label>
+      <label>
+        Min resolution
+        <select id="trace-resolution-mode">
+          <option value="screen">Screen</option>
+          <option value="min">Minimum</option>
+        </select>
+        <input id="trace-resolution" type="number" min="1" step="1" hidden>
+        <span id="trace-resolution-value"></span>
+      </label>
     </header>
     <div id="frames">
       <section class="column">
@@ -178,7 +197,7 @@
           <img
             id="reference"
             alt="Blender reference render"
-            src="../ld_path_tracer_assets/puzzle-reference.jpg"
+            src="../ld_path_tracer_assets/puzzle-reference.png"
           />
           <iframe
             id="vendor"
@@ -225,6 +244,9 @@
       const PRESETS = new Set(['500', '640', '800', '1000']);
       const REFERENCE_TIME = '94 seconds';
       const sizeSelect = document.querySelector('#size');
+      const resolutionMode = document.querySelector('#trace-resolution-mode');
+      const resolutionSelect = document.querySelector('#trace-resolution');
+      const resolutionValue = document.querySelector('#trace-resolution-value');
       const sourceSelect = document.querySelector('#vendor-source');
       const ours = document.querySelector('#ours');
       const vendor = document.querySelector('#vendor');
@@ -395,6 +417,7 @@
             return;
           }
           applyGrade();
+          applyResolution();
           const viewer = ours.contentDocument?.querySelector('#viewer');
           if (viewer == null) {
             return;
@@ -436,6 +459,13 @@
       } else {
         sizeSelect.value = '640';
       }
+      const requestedResolution = Number(query.get('resolution'));
+      // Older links used 2, 3, or 4 as a pixel-ratio multiplier.
+      if (Number.isFinite(requestedResolution) && requestedResolution > 4) {
+        resolutionMode.value = 'min';
+        resolutionSelect.hidden = false;
+        resolutionSelect.value = String(Math.round(requestedResolution));
+      }
 
       const clamp = (value) =>
           Math.round(Math.min(SIZE_MAX, Math.max(SIZE_MIN, value)));
@@ -465,12 +495,65 @@
           fitSize() :
           clamp(Number(sizeSelect.value));
 
+      // The tracer's pixel ratio is capped at 8, so a frame cannot trace more
+      // than eight pixels per CSS pixel.
+      const MAX_TRACE_RATIO = 8;
+
+      const minResolution = () => {
+        if (resolutionMode.value !== 'min') {
+          return 0;
+        }
+        const value = Number(resolutionSelect.value);
+        return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+      };
+
+      const tracePixelRatio = () => {
+        const minEdge = minResolution();
+        if (minEdge <= 0) {
+          return 0;
+        }
+        const needed = minEdge / framePixels();
+        const dpr = window.devicePixelRatio || 1;
+        if (needed <= dpr) {
+          return 0;
+        }
+        return Math.min(MAX_TRACE_RATIO, needed);
+      };
+
+      const traceEdge = () => {
+        const css = framePixels();
+        const dpr = window.devicePixelRatio || 1;
+        const ratio = tracePixelRatio();
+        return Math.round(css * (ratio > 0 ? Math.max(dpr, ratio) : dpr));
+      };
+
+      const applyResolution = () => {
+        const edge = traceEdge();
+        resolutionValue.textContent = `${edge}×${edge}`;
+        const viewer = ours.contentDocument?.querySelector('#viewer');
+        if (viewer == null) {
+          return;
+        }
+        const ratio = tracePixelRatio();
+        if (viewer.pathTracerPixelRatio === ratio) {
+          return;
+        }
+        viewer.pathTracerPixelRatio = ratio;
+        if (clocks.ours.ready) {
+          restartOursClock();
+        }
+      };
+
       let applied = '';
       let vendorApplied = '';
       const childSearch = () => {
         const childQuery = new URLSearchParams();
         childQuery.set('sidebar', '0');
         childQuery.set('size', String(framePixels()));
+        const ratio = tracePixelRatio();
+        if (ratio > 0) {
+          childQuery.set('pixelRatio', String(ratio));
+        }
         const model = new URLSearchParams(location.search).get('model');
         if (model) {
           childQuery.set('model', model);
@@ -502,6 +585,7 @@
       const applyFrames = () => {
         const pixels = framePixels();
         document.documentElement.style.setProperty('--frame-size', `${pixels}px`);
+        resolutionValue.textContent = `${traceEdge()}×${traceEdge()}`;
         const search = childSearch();
         if (search !== applied) {
           applied = search;
@@ -536,6 +620,32 @@
         url.searchParams.set('size', sizeSelect.value);
         history.replaceState({}, '', url);
         applyFrames();
+      });
+
+      const writeResolutionUrl = () => {
+        const url = new URL(location.href);
+        const minEdge = minResolution();
+        if (minEdge > 0) {
+          url.searchParams.set('resolution', String(minEdge));
+        } else {
+          url.searchParams.delete('resolution');
+        }
+        history.replaceState({}, '', url);
+      };
+
+      resolutionMode.addEventListener('change', () => {
+        const useMinimum = resolutionMode.value === 'min';
+        resolutionSelect.hidden = !useMinimum;
+        if (useMinimum && minResolution() <= 0) {
+          resolutionSelect.focus();
+        }
+        writeResolutionUrl();
+        applyResolution();
+      });
+
+      resolutionSelect.addEventListener('change', () => {
+        writeResolutionUrl();
+        applyResolution();
       });
 
       let resizeTimer = 0;
