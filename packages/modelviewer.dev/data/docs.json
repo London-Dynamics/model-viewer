@@ -269,7 +269,7 @@
       {
         "name": "load",
         "htmlName": "load",
-        "description": "Fired when a model is loaded, after the first render frame. Can fire multiple times per <span class=\"attribute\">&lt;model-viewer&gt;</span> if the <span class='attribute'>src</span> attribute is changed."
+        "description": "Fired when a model is loaded, after the first render frame. Can fire multiple times per <span class=\"attribute\">&lt;model-viewer&gt;</span> if the <span class='attribute'>src</span> attribute is changed. When <span class=\"attribute\">path-tracer</span> is already on for that load, the event waits until the trace has finished (the sample count is reached, and denoise has finished when it is on). Set <span class=\"attribute\">path-tracer-defer-load</span> to <code>false</code> to fire as soon as the model is ready. Turning path tracing on after <code>load</code> has fired does not hold a later event."
       },
       {
         "name": "poster-dismissed",
@@ -2774,6 +2774,54 @@
         "default": {
           "default": "0",
           "type": "number"
+        }
+      },
+      {
+        "name": "path-tracer-environment-image",
+        "htmlName": "pathTracerEnvironmentImage",
+        "description": "HDR used as the path tracer's environment. When empty, the path tracer uses <span class=\"attribute\">environment-image</span>. The realtime view always uses <span class=\"attribute\">environment-image</span>.",
+        "links": [
+          "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
+        ],
+        "default": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      {
+        "name": "path-tracer-environment-intensity",
+        "htmlName": "pathTracerEnvironmentIntensity",
+        "description": "Intensity of the path tracer's environment. When unset, the path tracer uses <span class=\"attribute\">environment-intensity</span>. <code>0</code> leaves the HDR loaded but unlit. The realtime view keeps <span class=\"attribute\">environment-intensity</span>.",
+        "links": [
+          "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
+        ],
+        "default": {
+          "default": "unset",
+          "type": "number"
+        }
+      },
+      {
+        "name": "path-tracer-exposure",
+        "htmlName": "pathTracerExposure",
+        "description": "Exposure used when presenting the path-traced image. When unset, the path tracer uses <span class=\"attribute\">exposure</span>. The realtime view keeps <span class=\"attribute\">exposure</span>.",
+        "links": [
+          "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
+        ],
+        "default": {
+          "default": "unset",
+          "type": "number"
+        }
+      },
+      {
+        "name": "path-tracer-defer-load",
+        "htmlName": "pathTracerDeferLoad",
+        "description": "When path tracing is already on as the model loads, <code>load</code> waits until that trace finishes: every pixel has reached <span class=\"attribute\">path-tracer-samples</span>, and the denoiser has finished when <span class=\"attribute\">path-tracer-denoise</span> is on. A failed denoiser still fires <code>load</code>. WebGPU being unavailable fires it too. Set this to <code>false</code> to fire <code>load</code> when the model is ready. Enabling <span class=\"attribute\">path-tracer</span> after <code>load</code> has already fired does not wait.",
+        "links": [
+          "<a href=\"../examples/ld_path_tracer/#ld-path-tracer\">Related examples</a>"
+        ],
+        "default": {
+          "default": "true",
+          "options": "true, false"
         }
       },
       {

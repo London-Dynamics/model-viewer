@@ -219,7 +219,7 @@ const applyDepthOfField = () => {
 };
 
 const applyTracer = () => {
-  if (params.enable) {
+  if (params.enable && !realtimeCompare) {
     viewer.setAttribute('path-tracer', '');
   } else {
     viewer.removeAttribute('path-tracer');
@@ -297,7 +297,10 @@ const applyStudioLights = async (model, generation) => {
   drawLightOverlay();
 };
 
-const showLightOverlay = new URLSearchParams(location.search).has('overlay');
+const showLightOverlay = pageQuery.has('overlay');
+// Realtime comparison lights from the scene HDR. The rect rig still loads so
+// the path tracer keeps its own intensity and exposure when it is turned on.
+const realtimeCompare = pageQuery.get('realtime') === '1';
 
 const lightOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 lightOverlay.setAttribute('aria-hidden', 'true');
@@ -480,7 +483,11 @@ const applyModel = (model) => {
   params.bokehSize = model.bokehSize ?? 0;
   params.focusDistance = model.focusDistance ?? 1;
   applyCamera(model);
-  viewer.setAttribute('environment-intensity', model?.lights != null ? '0' : '1');
+  viewer.setAttribute('environment-intensity', '1');
+  if (realtimeCompare) {
+    viewer.setAttribute('tone-mapping', 'filmic-high-contrast');
+    viewer.setAttribute('exposure', '0.7');
+  }
 
   if (supportedFormat(model)) {
     viewer.setAttribute('src', model.url);

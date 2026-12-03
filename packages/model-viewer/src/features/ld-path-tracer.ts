@@ -14,19 +14,42 @@
  */
 
 import {property} from 'lit/decorators.js';
-import {Vector2} from 'three';
+import {Texture, Vector2} from 'three';
 
-import {$needsRender, $onModelLoad, $scene, EffectComposerInterface,} from '../model-viewer-base.js';
+import {$awaitInitialPathTrace, $clearInitialPathTraceCover, $coverInitialPathTrace, $needsRender, $onModelLoad, $renderer, $scene, $userInputElement, EffectComposerInterface,} from '../model-viewer-base.js';
+import {$modelIsRevealed} from './loading.js';
 import ModelViewerElementBase from '../model-viewer-base.js';
 import {PathTracerCacheLoadResult} from '../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-store.js';
 import {PathTracerCacheType} from '../three-components/postprocessing/ld-path-tracer/cache/path-tracer-cache-types.js';
 import {createStudioLightRig, PathTracerLightRig} from '../three-components/postprocessing/ld-path-tracer/studio-light-rig.js';
 import {DEFAULT_PATH_TRACER_BUILD_OPTIONS, DEFAULT_PATH_TRACER_OPTIONS, LDPathTracerComposer, normalizePathTracerDisplay, normalizePathTracerFloorColor, PathTracerBuildOptions, PathTracerOptions, PathTracerPresentedFrame, resolvePathTracerBuildOptions,} from '../three-components/postprocessing/ld-path-tracer/LDPathTracerComposer.js';
-import {Constructor} from '../utilities.js';
+import {Constructor, deserializeUrl} from '../utilities.js';
 
 import {LDAmbientOcclusionInterface} from './ld-ambient-occlusion.js';
 
 let pathTracerCaptureQueue: Promise<unknown> = Promise.resolve();
+
+const deferLoad = {
+  fromAttribute(value: string|null): boolean {
+    return value == null || value === '' || value === 'true';
+  },
+  toAttribute(value: boolean): string|null {
+    return value ? null : 'false';
+  },
+};
+
+const optionalNumber = {
+  fromAttribute(value: string|null): number|null {
+    if (value == null || value.trim() === '') {
+      return null;
+    }
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  },
+  toAttribute(value: number|null): string|null {
+    return value == null ? null : String(value);
+  },
+};
 
 const enqueuePathTracerCapture = <T>(task: () => Promise<T>| T): Promise<T> => {
   const next = pathTracerCaptureQueue.then(task, task);
@@ -86,6 +109,10 @@ export declare interface LDPathTracerInterface {
   resetPathTracer(): void;
   capturePathTracerFrame(options?: CapturePathTracerFrameOptions):
       Promise<PathTracerPresentedFrame>;
+  pathTracerDeferLoad: boolean;
+  pathTracerEnvironmentImage: string;
+  pathTracerEnvironmentIntensity: number|null;
+  pathTracerExposure: number|null;
   pathTracerCacheUrl: string;
   pathTracerCacheVerify: boolean;
   pathTracerCacheBvh: boolean;
@@ -141,6 +168,13 @@ export const LDPathTracerMixin = <
     T extends Constructor<ModelViewerElementBase>>(ModelViewerElement: T) => {
   class LDPathTracerModelViewerElement extends ModelViewerElement {
     @property({type: Boolean, attribute: 'path-tracer'}) pathTracer = false;
+
+    /**
+     * When true, a model that starts with path tracing on holds `load` until
+     * that trace finishes. `false` fires `load` when the model is ready.
+     */
+    @property({attribute: 'path-tracer-defer-load', converter: deferLoad})
+    pathTracerDeferLoad = true;
 
     @property({type: Number, attribute: 'path-tracer-samples'})
     pathTracerSamples = DEFAULT_PATH_TRACER_OPTIONS.samples;
@@ -250,6 +284,23 @@ export const LDPathTracerMixin = <
     @property({type: Number, attribute: 'path-tracer-sharpness'})
     pathTracerSharpness = DEFAULT_PATH_TRACER_OPTIONS.sharpness;
 
+    /** Empty uses the viewer's environment-image. */
+    @property({type: String, attribute: 'path-tracer-environment-image'})
+    pathTracerEnvironmentImage = '';
+
+    /** Unset uses the viewer's environment-intensity. */
+    @property({attribute: 'path-tracer-environment-intensity', converter: optionalNumber})
+    pathTracerEnvironmentIntensity: number|null = null;
+
+    /** Unset uses the viewer's exposure. */
+    @property({attribute: 'path-tracer-exposure', converter: optionalNumber})
+    pathTracerExposure: number|null = null;
+
+    private pathTracerEnvironmentToken = 0;
+    private pathTracerEnvironmentLoadedUrl = '';
+    private pathTracerEnvironmentMap: Texture|null = null;
+    private pathTracerEnvironmentHold = '';
+
     @property({type: String, attribute: 'path-tracer-cache-url'})
     pathTracerCacheUrl = '';
 
@@ -284,6 +335,8 @@ export const LDPathTracerMixin = <
         null;
     private pathTracerCacheSrc = '';
     private pathTracerCacheLoadedUrl = '';
+    private pathTraceLoadFrame: number|null = null;
+    private pathTraceCovered = false;
     private pathTracerBuildOptions: PathTracerBuildOptions = {
       ...DEFAULT_PATH_TRACER_BUILD_OPTIONS,
     };
@@ -498,6 +551,12 @@ export const LDPathTracerMixin = <
         }
       }
 
+      if (changedProperties.has('pathTracerEnvironmentImage') ||
+          changedProperties.has('pathTracerEnvironmentIntensity') ||
+          changedProperties.has('pathTracerExposure')) {
+        this.syncPathTracerLighting();
+      }
+
       if (knobs.some((prop) => changedProperties.has(prop))) {
         const options = this.readAttributePathTracerOptions();
         if (this[$pathTracerComposer] instanceof LDPathTracerComposer) {
@@ -505,6 +564,118 @@ export const LDPathTracerMixin = <
           (this as any)[$needsRender]();
         }
       }
+    }
+
+    [$coverInitialPathTrace]() {
+      this.coverRealtimeUntilTrace();
+    }
+
+    [$clearInitialPathTraceCover]() {
+      this.clearTraceCover();
+    }
+
+    [$awaitInitialPathTrace](
+        hold: boolean, isCancelled: () => boolean, ignoreCurrent = false):
+        Promise<void> {
+      if (!hold || isCancelled() || !this.pathTracer ||
+          !this.pathTracerDeferLoad) {
+        return Promise.resolve();
+      }
+      this.coverRealtimeUntilTrace();
+      return new Promise((resolve) => {
+        const finish = () => {
+          if (this.pathTraceLoadFrame != null) {
+            cancelAnimationFrame(this.pathTraceLoadFrame);
+            this.pathTraceLoadFrame = null;
+          }
+          if (isCancelled()) {
+            this.clearTraceCover();
+          }
+          resolve();
+        };
+        let skipSettled = ignoreCurrent;
+        const step = () => {
+          this.pathTraceLoadFrame = null;
+          if (isCancelled() || !this.pathTracer ||
+              !this.pathTracerDeferLoad) {
+            finish();
+            return;
+          }
+          const composer = this.getPathTracerComposer();
+          if (composer != null && composer.unavailableReason !== '') {
+            finish();
+            return;
+          }
+          if (skipSettled) {
+            skipSettled = false;
+          } else if (composer != null && composer.showSettledTrace()) {
+            finish();
+            return;
+          }
+          (this as any)[$needsRender]();
+          this.pathTraceLoadFrame = requestAnimationFrame(step);
+        };
+        step();
+      });
+    }
+
+    private coverRealtimeUntilTrace() {
+      const slot = this.shadowRoot?.querySelector('.slot.poster') as
+          HTMLElement |
+          null;
+      if (slot == null || this.pathTraceCovered) {
+        return;
+      }
+      // The poster stays up until the trace is the frame on screen. Showing
+      // it also marks the model hidden, and the renderer then stops after
+      // the first frame, so the trace would never finish. Keep drawing
+      // underneath, and stack the poster above the path-tracer canvas.
+      slot.style.backgroundColor = this.traceCoverColor();
+      slot.style.zIndex = '3';
+      const bar = this.shadowRoot?.querySelector('.slot.progress-bar') as
+          HTMLElement |
+          null;
+      if (bar != null) {
+        bar.style.zIndex = '4';
+      }
+      (this as unknown as {[$modelIsRevealed]: boolean})[$modelIsRevealed] =
+          true;
+      this[$userInputElement].classList.add('show');
+      this.pathTraceCovered = true;
+      (this as any)[$needsRender]();
+    }
+
+    private clearTraceCover() {
+      if (!this.pathTraceCovered) {
+        return;
+      }
+      const slot = this.shadowRoot?.querySelector('.slot.poster') as
+          HTMLElement |
+          null;
+      if (slot != null) {
+        slot.style.backgroundColor = '';
+        slot.style.zIndex = '';
+      }
+      const bar = this.shadowRoot?.querySelector('.slot.progress-bar') as
+          HTMLElement |
+          null;
+      if (bar != null) {
+        bar.style.zIndex = '';
+      }
+      this.pathTraceCovered = false;
+    }
+
+    private traceCoverColor(): string {
+      let node: HTMLElement|null = this;
+      while (node != null) {
+        const color = getComputedStyle(node).backgroundColor;
+        if (color !== '' && color !== 'transparent' &&
+            color !== 'rgba(0, 0, 0, 0)') {
+          return color;
+        }
+        node = node.parentElement;
+      }
+      return '#fff';
     }
 
     [$onModelLoad]() {
@@ -522,6 +693,98 @@ export const LDPathTracerMixin = <
       if (this.pathTracer) {
         this.setupPathTracer();
         this.maybeLoadPathTracerCacheUrl();
+      }
+    }
+
+    private syncPathTracerLighting() {
+      const intensity = this.pathTracerEnvironmentIntensity;
+      const exposure = this.pathTracerExposure;
+      const url = this.pathTracerEnvironmentImage.trim();
+      const apply = (environmentMap: Texture|null, environmentUrl: string) => {
+        this.getPathTracerComposer()?.setPathTracerLighting({
+          environmentMap,
+          environmentUrl,
+          environmentIntensity: intensity,
+          exposure,
+        });
+      };
+      if (url === '') {
+        this.pathTracerEnvironmentToken++;
+        this.releasePathTracerEnvironment();
+        apply(null, '');
+        return;
+      }
+      if (url === this.pathTracerEnvironmentLoadedUrl &&
+          this.pathTracerEnvironmentMap != null) {
+        apply(this.pathTracerEnvironmentMap, url);
+        return;
+      }
+      const token = ++this.pathTracerEnvironmentToken;
+      void this.loadPathTracerEnvironment(url, token);
+    }
+
+    private releasePathTracerEnvironment() {
+      const renderer = (this as unknown as {
+        [$renderer]: {textureUtils?: {releaseEnvironmentImage(url: string): void}};
+      })[$renderer];
+      const textureUtils = renderer?.textureUtils;
+      if (textureUtils != null && this.pathTracerEnvironmentHold !== '') {
+        textureUtils.releaseEnvironmentImage(this.pathTracerEnvironmentHold);
+      }
+      this.pathTracerEnvironmentHold = '';
+      this.pathTracerEnvironmentLoadedUrl = '';
+      this.pathTracerEnvironmentMap = null;
+    }
+
+    private async loadPathTracerEnvironment(url: string, token: number) {
+      const renderer = (this as unknown as {
+        [$renderer]: {
+          textureUtils?: {
+            retainEnvironmentImage(url: string): void,
+            releaseEnvironmentImage(url: string): void,
+            generateEnvironmentMapAndSkybox(
+                skyboxUrl: string|null, environmentMapUrl: string|null,
+                progressCallback: (progress: number) => void,
+                withCredentials: boolean): Promise<{environmentMap: Texture}>,
+          },
+        },
+        withCredentials?: boolean,
+      })[$renderer];
+      const textureUtils = renderer?.textureUtils;
+      if (textureUtils == null) {
+        return;
+      }
+      const retained = deserializeUrl(url) ?? url;
+      textureUtils.retainEnvironmentImage(retained);
+      try {
+        const withCredentials =
+            (this as {withCredentials?: boolean}).withCredentials === true;
+        const {environmentMap} = await textureUtils.generateEnvironmentMapAndSkybox(
+            null, url, () => {}, withCredentials);
+        if (token !== this.pathTracerEnvironmentToken) {
+          textureUtils.releaseEnvironmentImage(retained);
+          return;
+        }
+        if (this.pathTracerEnvironmentHold !== '' &&
+            this.pathTracerEnvironmentHold !== retained) {
+          textureUtils.releaseEnvironmentImage(this.pathTracerEnvironmentHold);
+        }
+        this.pathTracerEnvironmentHold = retained;
+        this.pathTracerEnvironmentLoadedUrl = url;
+        this.pathTracerEnvironmentMap = environmentMap;
+        this.getPathTracerComposer()?.setPathTracerLighting({
+          environmentMap,
+          environmentUrl: url,
+          environmentIntensity: this.pathTracerEnvironmentIntensity,
+          exposure: this.pathTracerExposure,
+        });
+      } catch (error) {
+        textureUtils.releaseEnvironmentImage(retained);
+        if (token === this.pathTracerEnvironmentToken) {
+          console.warn(
+              '[model-viewer] Path tracer environment image could not be loaded.',
+              error);
+        }
       }
     }
 
@@ -572,6 +835,7 @@ export const LDPathTracerMixin = <
         composer.setBuildOptions(this.pathTracerBuildOptions);
         this[$pathTracerComposer] = composer;
         this.syncPathTracerCache();
+        this.syncPathTracerLighting();
       }
       if (!this.isRenderPipeline(currentEffect)) {
         this.registerEffectComposer(this[$pathTracerComposer]!);
@@ -699,10 +963,11 @@ export const LDPathTracerMixin = <
         if (typeof rig.environmentIntensity === 'number' &&
             Number.isFinite(rig.environmentIntensity)) {
           this.setAttribute(
-              'environment-intensity', String(rig.environmentIntensity));
+              'path-tracer-environment-intensity',
+              String(rig.environmentIntensity));
         }
         if (typeof rig.exposure === 'number' && Number.isFinite(rig.exposure)) {
-          this.setAttribute('exposure', String(rig.exposure));
+          this.setAttribute('path-tracer-exposure', String(rig.exposure));
         }
         if (typeof rig.toneMapping === 'string' && rig.toneMapping.length > 0) {
           if (!toneMappingBeforeRig.has(this)) {
@@ -720,6 +985,8 @@ export const LDPathTracerMixin = <
         } else {
           this.setAttribute('tone-mapping', previous);
         }
+        this.removeAttribute('path-tracer-environment-intensity');
+        this.removeAttribute('path-tracer-exposure');
       }
       if (this[$pathTracerComposer] instanceof LDPathTracerComposer) {
         this[$pathTracerComposer].markSceneDirty();

@@ -51,7 +51,7 @@ const rig = await fetch(lightsUrl).then((response) => response.json());
 viewer.setPathTracerLightRig(rig);
 ```
 
-`setPathTracerLightRig` adds the rectangles and the bounce cards, then sets `environment-intensity`, `exposure`, and `tone-mapping` from the file. Pass `null` to remove them and restore the tone mapping the viewer had before. The path tracer rebuilds so the cards bounce light. They are studio geometry, so they are not parented to the product and they do not rotate when the product yaws.
+`setPathTracerLightRig` adds the rectangles and the bounce cards, then sets `path-tracer-environment-intensity`, `path-tracer-exposure`, and `tone-mapping` from the file. The realtime view keeps `environment-intensity` and `exposure`. Pass `null` to remove the rig, restore the previous tone mapping, and clear those two path-tracer attributes. The path tracer rebuilds so the cards bounce light. They are studio geometry, so they are not parented to the product and they do not rotate when the product yaws.
 
 When the blend view is Filmic and the look is High Contrast, `toneMapping` is `filmic-high-contrast`. That is Blender's Filmic view with the High Contrast look: the log shaper, the desaturation cube, and the High Contrast curve. The viewer applies it when presenting the trace. A different look is not written, because the viewer only has this one Filmic grade.
 

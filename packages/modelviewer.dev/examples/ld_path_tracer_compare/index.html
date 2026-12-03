@@ -88,13 +88,20 @@
         flex-direction: column;
         font: 13px/1.2 ui-sans-serif, system-ui, sans-serif;
         gap: 4px;
+        max-width: 420px;
+        padding: 0 12px 16px;
+      }
+
+      .grade-heading {
+        font-weight: 600;
+        margin: 10px 0 0;
       }
 
       .grade label {
         align-items: center;
         display: grid;
         gap: 8px;
-        grid-template-columns: 72px 1fr 44px;
+        grid-template-columns: 88px 1fr 44px;
       }
 
       .grade input {
@@ -150,32 +157,15 @@
     </header>
     <div id="frames">
       <section class="column">
-        <p class="label">LD</p>
+        <p class="label">Path tracer</p>
         <div class="frame">
           <iframe
             id="ours"
-            title="LD path tracer"
+            title="Path tracer model-viewer"
             allow="webgpu"
           ></iframe>
         </div>
         <p class="timing" id="ours-timing">0.00s</p>
-        <div class="grade" id="ours-controls">
-          <label>
-            Intensity
-            <input id="intensity" type="range" min="0" max="4" step="0.01" value="0" />
-            <output id="intensity-value">0.00</output>
-          </label>
-          <label>
-            Exposure
-            <input id="exposure" type="range" min="0" max="4" step="0.01" value="0.6" />
-            <output id="exposure-value">0.60</output>
-          </label>
-          <label>
-            Turn
-            <input id="turn" type="range" min="-180" max="180" step="1" value="-30" />
-            <output id="turn-value">-30</output>
-          </label>
-        </div>
       </section>
       <section class="column">
         <p class="label">
@@ -200,6 +190,35 @@
         <p class="timing" id="vendor-timing">94 seconds</p>
       </section>
     </div>
+    <div class="grade" id="ours-controls">
+      <label>
+        Turn
+        <input id="turn" type="range" min="-176.25" max="172.5" step="11.25" value="-30" />
+        <output id="turn-value">-30</output>
+      </label>
+      <p class="grade-heading">Realtime</p>
+      <label>
+        Intensity
+        <input id="intensity" type="range" min="0" max="4" step="0.01" value="1" />
+        <output id="intensity-value">1.00</output>
+      </label>
+      <label>
+        Exposure
+        <input id="exposure" type="range" min="0" max="4" step="0.01" value="0.7" />
+        <output id="exposure-value">0.70</output>
+      </label>
+      <p class="grade-heading">Path tracer</p>
+      <label>
+        Intensity
+        <input id="trace-intensity" type="range" min="0" max="4" step="0.01" value="0" />
+        <output id="trace-intensity-value">0.00</output>
+      </label>
+      <label>
+        Exposure
+        <input id="trace-exposure" type="range" min="0" max="4" step="0.01" value="0.6" />
+        <output id="trace-exposure-value">0.60</output>
+      </label>
+    </div>
     <script type="module">
       const SIZE_MIN = 200;
       const SIZE_MAX = 4096;
@@ -212,9 +231,13 @@
       const reference = document.querySelector('#reference');
       const intensityInput = document.querySelector('#intensity');
       const exposureInput = document.querySelector('#exposure');
+      const traceIntensityInput = document.querySelector('#trace-intensity');
+      const traceExposureInput = document.querySelector('#trace-exposure');
       const turnInput = document.querySelector('#turn');
       const intensityValue = document.querySelector('#intensity-value');
       const exposureValue = document.querySelector('#exposure-value');
+      const traceIntensityValue = document.querySelector('#trace-intensity-value');
+      const traceExposureValue = document.querySelector('#trace-exposure-value');
       const turnValue = document.querySelector('#turn-value');
       const clocks = {
         ours: {start: 0, done: null, ready: false, awaitingSample: false},
@@ -279,6 +302,8 @@
 
       const formatGrade = (value) => Number(value).toFixed(2);
 
+      const formatTurn = (value) => String(Number(Number(value).toFixed(2)));
+
       const yawDegrees = (orientation) => {
         const yaw = String(orientation || '0deg 0deg 0deg').trim().split(/\s+/)[2] || '0deg';
         if (yaw.endsWith('rad')) {
@@ -298,13 +323,13 @@
         if (!Number.isFinite(yaw)) {
           return;
         }
-        turnInput.value = String(Math.round(yaw));
-        turnValue.textContent = String(Math.round(yaw));
+        turnInput.value = String(yaw);
+        turnValue.textContent = formatTurn(yaw);
       };
 
       const applyTurn = () => {
         const yaw = Number(turnInput.value);
-        turnValue.textContent = String(Math.round(yaw));
+        turnValue.textContent = formatTurn(yaw);
         const viewer = ours.contentDocument?.querySelector('#viewer');
         if (viewer == null) {
           return;
@@ -336,20 +361,30 @@
       const applyGrade = () => {
         const intensity = Number(intensityInput.value);
         const exposure = Number(exposureInput.value);
+        const traceIntensity = Number(traceIntensityInput.value);
+        const traceExposure = Number(traceExposureInput.value);
         intensityValue.textContent = formatGrade(intensity);
         exposureValue.textContent = formatGrade(exposure);
+        traceIntensityValue.textContent = formatGrade(traceIntensity);
+        traceExposureValue.textContent = formatGrade(traceExposure);
         const viewer = ours.contentDocument?.querySelector('#viewer');
         if (viewer == null) {
           return;
         }
         if (viewer.environmentIntensity !== intensity) {
           viewer.environmentIntensity = intensity;
+        }
+        if (viewer.exposure !== exposure) {
+          viewer.exposure = exposure;
+        }
+        if (viewer.pathTracerEnvironmentIntensity !== traceIntensity) {
+          viewer.pathTracerEnvironmentIntensity = traceIntensity;
           if (clocks.ours.ready) {
             restartOursClock();
           }
         }
-        if (viewer.exposure !== exposure) {
-          viewer.exposure = exposure;
+        if (viewer.pathTracerExposure !== traceExposure) {
+          viewer.pathTracerExposure = traceExposure;
         }
       };
 
@@ -487,6 +522,8 @@
 
       intensityInput.addEventListener('input', applyGrade);
       exposureInput.addEventListener('input', applyGrade);
+      traceIntensityInput.addEventListener('input', applyGrade);
+      traceExposureInput.addEventListener('input', applyGrade);
       turnInput.addEventListener('input', () => {
         turnTouched = true;
         applyTurn();

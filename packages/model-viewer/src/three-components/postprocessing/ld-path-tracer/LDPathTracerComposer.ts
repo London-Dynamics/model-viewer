@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-import {Box3, Camera, CanvasTexture, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, PlaneGeometry, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, WebGPUCoordinateSystem,} from 'three';
+import {Box3, Camera, CanvasTexture, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, PlaneGeometry, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, WebGPUCoordinateSystem,} from 'three';
 import {PhysicalCamera} from 'three-gpu-pathtracer';
 import {FullScreenQuad} from 'three/examples/jsm/postprocessing/Pass.js';
 
@@ -392,6 +392,10 @@ export class LDPathTracerComposer implements EffectComposerInterface {
   private disposed = false;
   private environmentStateReady = false;
   private lastEnvironmentIntensity = 1;
+  private pathTracerEnvironmentMap: Texture|null = null;
+  private pathTracerEnvironmentUrl = '';
+  private pathTracerEnvironmentIntensity: number|null = null;
+  private pathTracerExposure: number|null = null;
   private lastEnvironment: unknown = null;
   private lastBackground: unknown = null;
   private readonly drawingBufferSize = new Vector2();
@@ -663,6 +667,26 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     return this.session?.state === 'unavailable' ? this.session.reason : '';
   }
 
+  isTraceSettled(): boolean {
+    return this.pathTracer?.traceSettled === true;
+  }
+
+  /**
+   * Puts the finished trace on screen at full opacity. The initial load keeps
+   * the poster up until this is true, so the realtime frame never shows.
+   */
+  showSettledTrace(): boolean {
+    const pathTracer = this.pathTracer;
+    if (pathTracer == null || !pathTracer.traceSettled) {
+      return false;
+    }
+    this.traceOpacity = 1;
+    this.lastFadeAt = performance.now();
+    pathTracer.show(true);
+    pathTracer.setOpacity(1);
+    return true;
+  }
+
   get isReady() {
     return this.ready;
   }
@@ -811,6 +835,30 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     this.pathTracer = null;
   }
 
+  setPathTracerLighting(lighting: {
+    environmentMap: Texture|null,
+    environmentUrl: string,
+    environmentIntensity: number|null,
+    exposure: number|null,
+  }) {
+    const sameMap = this.pathTracerEnvironmentMap === lighting.environmentMap;
+    const sameUrl = this.pathTracerEnvironmentUrl === lighting.environmentUrl;
+    const sameIntensity =
+        this.pathTracerEnvironmentIntensity === lighting.environmentIntensity;
+    const sameExposure = this.pathTracerExposure === lighting.exposure;
+    this.pathTracerEnvironmentMap = lighting.environmentMap;
+    this.pathTracerEnvironmentUrl = lighting.environmentUrl;
+    this.pathTracerEnvironmentIntensity = lighting.environmentIntensity;
+    this.pathTracerExposure = lighting.exposure;
+    if (sameMap && sameUrl && sameIntensity && sameExposure) {
+      return;
+    }
+    if (!sameMap || !sameUrl || !sameIntensity) {
+      this.environmentStateReady = false;
+    }
+    this.requestRender();
+  }
+
   private prepareRendererOutput() {
     if (this.renderer == null || this.scene == null) {
       return;
@@ -818,10 +866,18 @@ export class LDPathTracerComposer implements EffectComposerInterface {
 
     this.renderer.toneMapping = this.scene.toneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMappingExposure = this.presentationExposure();
+    this.renderer.toneMappingExposure = this.sceneExposure();
   }
 
   private presentationExposure(): number {
+    if (this.pathTracerExposure != null &&
+        Number.isFinite(this.pathTracerExposure)) {
+      return this.pathTracerExposure;
+    }
+    return this.sceneExposure();
+  }
+
+  private sceneExposure(): number {
     if (this.scene == null) {
       return 1;
     }
@@ -899,12 +955,17 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       return;
     }
 
-    const intensityValue = this.scene.environmentIntensity;
-    const intensity =
-        typeof intensityValue === 'number' && Number.isFinite(intensityValue) ?
-        intensityValue :
+    const sceneIntensity = this.scene.environmentIntensity;
+    const fallbackIntensity =
+        typeof sceneIntensity === 'number' && Number.isFinite(sceneIntensity) ?
+        sceneIntensity :
         1;
-    const environment = this.scene.environment;
+    const intensity = this.pathTracerEnvironmentIntensity != null &&
+            Number.isFinite(this.pathTracerEnvironmentIntensity) ?
+        this.pathTracerEnvironmentIntensity :
+        fallbackIntensity;
+    const environment =
+        this.pathTracerEnvironmentMap ?? this.scene.environment;
     const background = this.scene.background;
     const backdropKey = this.backdropKey();
     if (this.environmentStateReady &&
@@ -925,7 +986,19 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     // and clear the trace with alpha 0 so tone mapping cannot recolour it.
     // A real skybox or scene background is traced as usual.
     this.pathTracer.setBackgroundClearAlpha(backdropKey !== '' ? 0 : 1);
+    const previousEnvironment = this.scene.environment;
+    const previousIntensity = this.scene.environmentIntensity;
+    const overrideEnvironment = environment !== previousEnvironment ||
+        intensity !== previousIntensity;
+    if (overrideEnvironment) {
+      this.scene.environment = environment;
+      this.scene.environmentIntensity = intensity;
+    }
     this.pathTracer.updateEnvironment();
+    if (overrideEnvironment) {
+      this.scene.environment = previousEnvironment;
+      this.scene.environmentIntensity = previousIntensity;
+    }
     if (environmentChanged) {
       this.invalidatePathTracerCache('environment');
     }
@@ -2322,11 +2395,17 @@ export class LDPathTracerComposer implements EffectComposerInterface {
     }
     |undefined;
     const geometry = this.scene == null ? '' : hashMeshPositions(this.scene);
+    const environmentImage = this.pathTracerEnvironmentUrl !== '' ?
+        this.pathTracerEnvironmentUrl :
+        (element?.environmentImage ?? '');
+    const environmentIntensity = this.pathTracerEnvironmentIntensity ??
+        this.scene?.environmentIntensity;
+    const exposure = this.pathTracerExposure ?? this.scene?.exposure;
     const environment = [
-      element?.environmentImage ?? '',
+      environmentImage,
       element?.skyboxImage ?? '',
-      String(this.scene?.environmentIntensity ?? ''),
-      String(this.scene?.exposure ?? ''),
+      String(environmentIntensity ?? ''),
+      String(exposure ?? ''),
     ].join('|');
     const settings = [
       this.options.bounces,

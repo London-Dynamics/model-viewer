@@ -88,6 +88,7 @@ suite('LD path tracer ready signal', function() {
     element.style.width = '96px';
     element.style.height = '96px';
     element.interactionPrompt = 'none';
+    element.pathTracerDeferLoad = false;
     element.pathTracerSamples = 4;
     element.pathTracerSamplesThreshold = 1;
     element.addEventListener(PATH_TRACER_READY_EVENT, () => {
@@ -245,6 +246,65 @@ suite('LD path tracer ready signal', function() {
           expect(asHost(element).isPathTracerReady).to.equal(true);
         } finally {
           WebGPUPathTracer.prototype.updateEnvironment = originalUpdate;
+        }
+      });
+});
+
+suite('path tracer load event', function() {
+  this.timeout(60000);
+
+  test(
+      'fires load once the initial trace has settled',
+      async function() {
+        if (!(await webGpuAvailable())) {
+          this.skip();
+        }
+        const element = new ModelViewerElement();
+        element.style.width = '64px';
+        element.style.height = '64px';
+        element.interactionPrompt = 'none';
+        element.pathTracer = true;
+        element.pathTracerSamples = 2;
+        element.pathTracerDenoise = false;
+        let samplesAtLoad = -1;
+        element.addEventListener('load', () => {
+          samplesAtLoad = element.pathTracerRenderedSamples;
+        });
+        document.body.appendChild(element);
+        try {
+          element.src = ASTRONAUT;
+          const start = performance.now();
+          while (samplesAtLoad < 0 && performance.now() - start < 40000) {
+            await rafPasses();
+          }
+          expect(samplesAtLoad).to.be.at.least(2);
+        } finally {
+          element.remove();
+        }
+      });
+
+  test(
+      'path-tracer-defer-load="false" fires load before the trace settles',
+      async function() {
+        if (!(await webGpuAvailable())) {
+          this.skip();
+        }
+        const element = new ModelViewerElement();
+        element.style.width = '64px';
+        element.style.height = '64px';
+        element.interactionPrompt = 'none';
+        element.pathTracer = true;
+        element.pathTracerDeferLoad = false;
+        element.pathTracerSamples = 500;
+        element.pathTracerDenoise = false;
+        document.body.appendChild(element);
+        try {
+          const loaded = waitForEvent(element, 'load');
+          element.src = ASTRONAUT;
+          await loaded;
+          expect(element.pathTracerRenderedSamples).to.be.lessThan(500);
+        } finally {
+          element.remove();
         }
       });
 });

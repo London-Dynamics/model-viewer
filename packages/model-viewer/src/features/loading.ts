@@ -53,7 +53,7 @@ export const $defaultPosterElement = Symbol('defaultPosterElement');
 
 const $shouldDismissPoster = Symbol('shouldDismissPoster');
 const $hidePoster = Symbol('hidePoster');
-const $modelIsRevealed = Symbol('modelIsRevealed');
+export const $modelIsRevealed = Symbol('modelIsRevealed');
 const $updateProgressBar = Symbol('updateProgressBar');
 
 const $ariaLabelCallToAction = Symbol('ariaLabelCallToAction');

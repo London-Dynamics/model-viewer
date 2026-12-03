@@ -83,6 +83,7 @@ suite('LDPathTracer render integration', function() {
     element.style.width = '160px';
     element.style.height = '160px';
     element.pathTracer = true;
+    element.pathTracerDeferLoad = false;
     element.pathTracerDisplay = 'progressive';
     element.pathTracerSamples = 4;
     element.pathTracerSamplesThreshold = 1;
@@ -312,6 +313,7 @@ suite('LDPathTracer render integration', function() {
         element.setAttribute('bloom', '');
         element.setAttribute('bloom-strength', '0.69');
         element.setAttribute('path-tracer', '');
+        element.setAttribute('path-tracer-defer-load', 'false');
         element.setAttribute('path-tracer-samples', '32');
         element.setAttribute('path-tracer-samples-threshold', '6');
         element.setAttribute('path-tracer-bounces', '5');
@@ -343,6 +345,7 @@ suite('LDPathTracer render integration', function() {
     element.setAttribute('bloom', '');
     element.setAttribute('bloom-strength', '0.69');
     element.setAttribute('path-tracer', '');
+    element.setAttribute('path-tracer-defer-load', 'false');
     element.setAttribute('path-tracer-samples', '32');
     element.setAttribute('path-tracer-samples-threshold', '6');
     element.setAttribute('field-of-view', '30deg');

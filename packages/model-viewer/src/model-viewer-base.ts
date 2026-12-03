@@ -41,6 +41,7 @@ const $defaultAriaLabel = Symbol('defaultAriaLabel');
 
 const $resizeObserver = Symbol('resizeObserver');
 const $clearModelTimeout = Symbol('clearModelTimeout');
+const $sourceGeneration = Symbol('sourceGeneration');
 const $onContextLost = Symbol('onContextLost');
 const $loaded = Symbol('loaded');
 const $status = Symbol('status');
@@ -73,6 +74,9 @@ export const $getModelIsVisible = Symbol('getModelIsVisible');
 export const $shouldAttemptPreload = Symbol('shouldAttemptPreload');
 export const $updateLDEnvironment = Symbol('updateLDEnvironment');
 export const $awaitInitialEnvironment = Symbol('awaitInitialEnvironment');
+export const $awaitInitialPathTrace = Symbol('awaitInitialPathTrace');
+export const $coverInitialPathTrace = Symbol('coverInitialPathTrace');
+export const $clearInitialPathTraceCover = Symbol('clearInitialPathTraceCover');
 export const $updateCameraClipping = Symbol('updateCameraClipping');
 export const $collectLoadWarnings = Symbol('collectLoadWarnings');
 
@@ -228,6 +232,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
   protected[$status] = '';
   protected[$defaultAriaLabel]: string;
   protected[$clearModelTimeout]: number|null = null;
+  private[$sourceGeneration] = 0;
 
   protected[$fallbackResizeHandler] = debounce(() => {
     const boundingRect = this.getBoundingClientRect();
@@ -602,6 +607,23 @@ export default class ModelViewerElementBase extends ReactiveElement {
     return Promise.resolve();
   }
 
+  /**
+   * When path tracing was already on for this load, the default waits until
+   * that trace settles. `hold` is false when tracing is off or the host opted
+   * out. `isCancelled` is true once a newer source load has started.
+   */
+  [$awaitInitialPathTrace](
+      _hold: boolean, _isCancelled: () => boolean, _ignoreCurrent = false):
+      Promise<void> {
+    return Promise.resolve();
+  }
+
+  [$coverInitialPathTrace]() {
+  }
+
+  [$clearInitialPathTraceCover]() {
+  }
+
   [$needsRender]() {
     this[$scene].queueRender();
   }
@@ -661,7 +683,16 @@ export default class ModelViewerElementBase extends ReactiveElement {
     const updateSourceProgress =
         this[$progressTracker].beginActivity('model-load');
     const source = this.src;
+    const generation = ++this[$sourceGeneration];
+    const holdPathTracerLoad = (this as {pathTracer?: boolean}).pathTracer ===
+            true &&
+        (this as {pathTracerDeferLoad?: boolean}).pathTracerDeferLoad !==
+            false;
+    const loadCancelled = () => generation !== this[$sourceGeneration];
     try {
+      if (holdPathTracerLoad) {
+        this[$coverInitialPathTrace]();
+      }
       const srcUpdated = scene.setSource(
           source,
           (progress: number) =>
@@ -673,6 +704,9 @@ export default class ModelViewerElementBase extends ReactiveElement {
       // When an environment model is set before the first reveal, wait until
       // it has loaded or failed so the product and environment appear together.
       await this[$awaitInitialEnvironment]();
+      if (loadCancelled() || this.src !== source) {
+        return;
+      }
 
       this[$markLoaded]();
       this[$onModelLoad]();
@@ -684,24 +718,47 @@ export default class ModelViewerElementBase extends ReactiveElement {
       // Wait for shaders to compile and pixels to be drawn.
       await new Promise<void>(resolve => {
         requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const collectLoadWarnings = (this as any)[$collectLoadWarnings];
-            const issues: ModelLoadIssue[] =
-                typeof collectLoadWarnings === 'function' ?
-                collectLoadWarnings.call(this) :
-                [];
-            this.dispatchEvent(
-                new CustomEvent('load', {detail: {url: source, issues}}));
-            resolve();
-          });
+          requestAnimationFrame(() => resolve());
         });
       });
+      if (loadCancelled()) {
+        return;
+      }
+      await this[$awaitInitialPathTrace](holdPathTracerLoad, loadCancelled);
+      if (loadCancelled() || this.src !== source) {
+        return;
+      }
+      const collectLoadWarnings = (this as any)[$collectLoadWarnings];
+      const issues: ModelLoadIssue[] =
+          typeof collectLoadWarnings === 'function' ?
+          collectLoadWarnings.call(this) :
+          [];
+      this.dispatchEvent(
+          new CustomEvent('load', {detail: {url: source, issues}}));
+      // Listeners often set the camera or lights in response to load, which
+      // restarts the trace. Keep the cover up until that trace is finished
+      // too, so the first revealed frame is the path tracer.
+      if (holdPathTracerLoad && !loadCancelled() && this.src === source) {
+        this[$needsRender]();
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => resolve());
+          });
+        });
+        if (!loadCancelled() && this.src === source) {
+          await this[$awaitInitialPathTrace](
+              holdPathTracerLoad, loadCancelled, true);
+        }
+      }
     } catch (error) {
       const issues = classifyLoadError(error);
       this.dispatchEvent(new CustomEvent(
           'error',
           {detail: {type: 'loadfailure', sourceError: error, issues}}));
     } finally {
+      if (!loadCancelled()) {
+        this[$clearInitialPathTraceCover]();
+      }
       updateSourceProgress(1.0);
     }
   }
