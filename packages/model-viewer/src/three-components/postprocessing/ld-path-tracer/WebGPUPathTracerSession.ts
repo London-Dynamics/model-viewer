@@ -20,7 +20,7 @@ import {FSRUpscaler, OIDNDenoiser, RANDOM_BLUE_DITHER, RANDOM_PCG, RANDOM_SOBOL,
 import {AVERAGE, CENTER, MeshBVH, SAH} from 'three-mesh-bvh';
 import {WebGPURenderer} from 'three/webgpu';
 
-import {installFilmicHighContrastWebGPU} from '../../filmic-high-contrast.js';
+import {installFilmicHighContrastWebGPU} from '../../filmic-high-contrast-webgpu.js';
 import {downloadIrradianceKernel, installIrradianceKernel, IrradianceKernelTracer, IrradianceKernelUpload, uninstallIrradianceKernel, uploadIrradianceKernel} from './cache/install-irradiance-kernel.js';
 import {installShadowCatcher} from './cache/install-shadow-catcher.js';
 import {markPathTracerBvh, pathTracerBvhStamp, restoreSceneBvh, SerializedBvhMesh} from './cache/path-tracer-bvh-cache.js';

@@ -24,7 +24,7 @@ import {
 import { BloomPass } from 'three/examples/jsm/postprocessing/BloomPass.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { LDOutputPass } from '../three-components/postprocessing/LDOutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -154,7 +154,7 @@ export class LDBloomComposer implements EffectComposerInterface,
   private bloomPass?: UnrealBloomPass | BloomPass;
   private blendPass?: ShaderPass;
   private outlinePass?: OutlinePass;
-  private outputPass?: OutputPass;
+  private outputPass?: LDOutputPass;
   private aoPass?: AOPass;
   private finalRenderTarget?: WebGLRenderTarget;
   private finalDepthTexture?: DepthTexture;
@@ -604,13 +604,13 @@ export class LDBloomComposer implements EffectComposerInterface,
 
     // Final composer: renders the full scene, optionally applies AO,
     // additively blends bloom, then tone-maps + sRGB-converts to the canvas via
-    // OutputPass.
+    // LDOutputPass.
     //
     // The intermediate render targets are linear / unmapped, so we MUST end
-    // with OutputPass — otherwise renderer.toneMappingExposure (driven by the
+    // with LDOutputPass — otherwise renderer.toneMappingExposure (driven by the
     // model-viewer `exposure` property) is never read and the exposure
     // control silently does nothing whenever bloom is enabled.
-    this.outputPass = new OutputPass();
+    this.outputPass = new LDOutputPass();
     const outputPassRender = this.outputPass.render.bind(this.outputPass);
     this.outputPass.render = (
       renderer: WebGLRenderer,

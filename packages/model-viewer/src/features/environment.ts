@@ -16,13 +16,11 @@
 import {property} from 'lit/decorators.js';
 import {ACESFilmicToneMapping, AgXToneMapping, CineonToneMapping, CustomToneMapping, LinearToneMapping, NeutralToneMapping, NoToneMapping, ReinhardToneMapping, Texture} from 'three';
 
-import {FILMIC_HIGH_CONTRAST_TONE_MAPPING, installFilmicHighContrastPresentation} from '../three-components/filmic-high-contrast.js';
+import {FILMIC_HIGH_CONTRAST_TONE_MAPPING} from '../three-components/filmic-high-contrast.js';
 import ModelViewerElementBase, {$needsRender, $progressTracker, $renderer, $scene, $shouldAttemptPreload} from '../model-viewer-base.js';
 import {ShadowMode} from '../three-components/ModelScene.js';
 import TextureUtils from '../three-components/TextureUtils.js';
 import {clamp, Constructor, deserializeUrl} from '../utilities.js';
-
-installFilmicHighContrastPresentation();
 
 export const BASE_OPACITY = 0.5;
 const DEFAULT_SHADOW_INTENSITY = 0.0;
@@ -157,6 +155,7 @@ export const EnvironmentMixin = <T extends Constructor<ModelViewerElementBase>>(
       }
 
       if (changedProperties.has('toneMapping')) {
+        const previousToneMapping = this[$scene].toneMapping;
         this[$scene].toneMapping = this.toneMapping === 'aces' ?
             ACESFilmicToneMapping :
             this.toneMapping === 'agx'      ? AgXToneMapping :
@@ -167,6 +166,21 @@ export const EnvironmentMixin = <T extends Constructor<ModelViewerElementBase>>(
             this.toneMapping === FILMIC_HIGH_CONTRAST_TONE_MAPPING ?
                                               CustomToneMapping :
                                               NeutralToneMapping;
+        if (previousToneMapping !== this[$scene].toneMapping) {
+          this[$scene].model?.traverse((object) => {
+            if ((object as any).isMesh) {
+              const mesh = object as any;
+              const material = Array.isArray(mesh.material) ?
+                  mesh.material :
+                  [mesh.material];
+              material.forEach((mat: any) => {
+                if (mat && mat.needsUpdate !== undefined) {
+                  mat.needsUpdate = true;
+                }
+              });
+            }
+          });
+        }
         this[$needsRender]();
       }
 

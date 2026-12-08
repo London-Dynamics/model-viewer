@@ -33,7 +33,7 @@ const onwarn = (warning, warn) => {
 };
 
 let commonPlugins = [
-  resolve({dedupe: 'three'}),
+  resolve({dedupe: ['three', /^three\/.*/]}),
   replace({'Reflect.decorate': 'undefined', preventAssignment: true})
 ];
 
@@ -78,10 +78,10 @@ const pluginsIE11 = [
 const builds = {
   esm: createModelViewerOutput('./dist/model-viewer.js', 'esm'),
   'esm-module': createModelViewerOutput(
-      './dist/model-viewer-module.js', 'esm', commonPlugins, ['three']),
+      './dist/model-viewer-module.js', 'esm', commonPlugins, [/^three(\/.*)?$/]),
   umd: createModelViewerOutput('./dist/model-viewer-umd.js', 'umd', pluginsIE11),
   'umd-module': createModelViewerOutput(
-      './dist/model-viewer-module-umd.js', 'umd', pluginsIE11, ['three']),
+      './dist/model-viewer-module-umd.js', 'umd', pluginsIE11, [/^three(\/.*)?$/]),
   dts: {
     input: './lib/model-viewer.d.ts',
     output: {

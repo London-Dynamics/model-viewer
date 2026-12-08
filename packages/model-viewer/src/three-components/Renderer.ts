@@ -22,6 +22,7 @@ import {clamp, isDebugMode} from '../utilities.js';
 
 import {ARRenderer} from './ARRenderer.js';
 import {CachingGLTFLoader} from './CachingGLTFLoader.js';
+import {applyFilmicToMaterial} from './filmic-high-contrast.js';
 import {ModelViewerGLTFInstance} from './gltf-instance/ModelViewerGLTFInstance.js';
 import {ModelScene} from './ModelScene.js';
 import TextureUtils from './TextureUtils.js';
@@ -524,6 +525,22 @@ export class Renderer extends
         this.threeRenderer.autoClear =
             true;  // this might get reset by the effectRenderer
         this.threeRenderer.toneMapping = scene.toneMapping;
+        
+        if (scene.toneMapping === 7) {
+          scene.traverse((object: any) => {
+            if (object.isMesh) {
+              const materials = Array.isArray(object.material) ?
+                  object.material :
+                  [object.material];
+              materials.forEach((material: any) => {
+                if (material) {
+                  applyFilmicToMaterial(material);
+                }
+              });
+            }
+          });
+        }
+        
         this.threeRenderer.render(scene, scene.camera);
       }
       if (this.multipleScenesVisible ||

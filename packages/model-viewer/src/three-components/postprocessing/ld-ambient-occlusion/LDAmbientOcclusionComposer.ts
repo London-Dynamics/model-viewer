@@ -16,7 +16,7 @@ import {
 } from 'three';
 import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import {OutlinePass} from 'three/examples/jsm/postprocessing/OutlinePass.js';
-import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {LDOutputPass} from '../LDOutputPass.js';
 import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
 
 import {EffectComposerInterface} from '../../../model-viewer-base.js';
@@ -366,7 +366,7 @@ export class LDAmbientOcclusionComposer implements EffectComposerInterface,
         this.outlineStyle);
     composer.addPass(outlinePass);
 
-    const outputPass = new OutputPass();
+    const outputPass = new LDOutputPass();
     composer.addPass(outputPass);
 
     const originalOutputRender = outputPass.render.bind(outputPass);
