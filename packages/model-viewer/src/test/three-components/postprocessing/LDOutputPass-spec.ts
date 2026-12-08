@@ -45,6 +45,7 @@ suite('LDOutputPass compile', () => {
   let scene: Scene;
   let camera: PerspectiveCamera;
   let renderTarget: WebGLRenderTarget;
+  let writeTarget: WebGLRenderTarget;
 
   setup(() => {
     renderer = new WebGLRenderer();
@@ -59,9 +60,11 @@ suite('LDOutputPass compile', () => {
     scene.add(mesh);
 
     renderTarget = new WebGLRenderTarget(64, 64);
+    writeTarget = new WebGLRenderTarget(64, 64);
   });
 
   teardown(() => {
+    writeTarget.dispose();
     renderTarget.dispose();
     renderer.dispose();
   });
@@ -75,7 +78,7 @@ suite('LDOutputPass compile', () => {
     renderer.setRenderTarget(renderTarget);
     renderer.render(scene, camera);
 
-    outputPass.render(renderer, renderTarget, renderTarget);
+    outputPass.render(renderer, writeTarget, renderTarget);
 
     const compileResult = checkCompileStatus(renderer);
     expect(compileResult.valid).to.equal(
@@ -97,7 +100,7 @@ suite('LDOutputPass compile', () => {
     renderer.setRenderTarget(renderTarget);
     renderer.render(scene, camera);
 
-    outputPass.render(renderer, renderTarget, renderTarget);
+    outputPass.render(renderer, writeTarget, renderTarget);
 
     const compileResult = checkCompileStatus(renderer);
     expect(compileResult.valid).to.equal(
@@ -119,7 +122,7 @@ suite('LDOutputPass compile', () => {
     renderer.setRenderTarget(renderTarget);
     renderer.render(scene, camera);
 
-    outputPass.render(renderer, renderTarget, renderTarget);
+    outputPass.render(renderer, writeTarget, renderTarget);
 
     const compileResult = checkCompileStatus(renderer);
     expect(compileResult.valid).to.equal(
@@ -141,7 +144,7 @@ suite('LDOutputPass compile', () => {
     renderer.setRenderTarget(renderTarget);
     renderer.render(scene, camera);
 
-    outputPass.render(renderer, renderTarget, renderTarget);
+    outputPass.render(renderer, writeTarget, renderTarget);
 
     const compileResult = checkCompileStatus(renderer);
     expect(compileResult.valid).to.equal(

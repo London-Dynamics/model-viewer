@@ -36,7 +36,7 @@ export class LDSelectionOutlineComposer implements EffectComposerInterface {
   private composer: EffectComposer|null = null;
   private renderPass: RenderPass|null = null;
   private outlinePass: OutlinePass|null = null;
-  private outputPass: OutputPass|null = null;
+  private outputPass: LDOutputPass|null = null;
   private width = 1;
   private height = 1;
   private enabled = true;
