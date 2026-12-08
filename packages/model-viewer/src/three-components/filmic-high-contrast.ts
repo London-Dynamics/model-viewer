@@ -278,11 +278,15 @@ export const applyFilmicToMaterial = (material: Material): void => {
   const previousCustomProgramCacheKey = material.customProgramCacheKey;
 
   material.onBeforeCompile = function(shader, renderer) {
-    if (shader.fragmentShader.includes('<tonemapping_pars_fragment>') &&
-        (shader as any).toneMapping === CustomToneMapping) {
+    if (typeof shader?.fragmentShader === 'string' &&
+        shader.fragmentShader.includes('#include <tonemapping_pars_fragment>') &&
+        renderer?.toneMapping === CustomToneMapping) {
       const {desat, contrast} = ensureFilmicTextures();
       shader.uniforms.filmicDesat = {value: desat};
       shader.uniforms.filmicContrast = {value: contrast};
+      shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <tonemapping_pars_fragment>',
+          buildFilmicToneMappingPars());
     }
     previousOnBeforeCompile.call(this, shader, renderer);
   };

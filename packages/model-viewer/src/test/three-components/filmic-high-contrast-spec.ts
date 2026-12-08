@@ -42,6 +42,7 @@ suite('filmic-high-contrast', () => {
     const cacheKey2 = material.customProgramCacheKey();
 
     expect(beforeCompile2).to.not.equal(beforeCompile1);
+    expect(cacheKey2).to.not.equal(cacheKey1);
     expect(cacheKey2).to.include('|ld-filmic');
 
     applyFilmicToMaterial(material);

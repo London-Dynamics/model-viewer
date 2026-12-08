@@ -167,7 +167,7 @@ export const EnvironmentMixin = <T extends Constructor<ModelViewerElementBase>>(
                                               CustomToneMapping :
                                               NeutralToneMapping;
         if (previousToneMapping !== this[$scene].toneMapping) {
-          this[$scene].model?.traverse((object) => {
+          this[$scene].traverse((object) => {
             if ((object as any).isMesh) {
               const mesh = object as any;
               const material = Array.isArray(mesh.material) ?

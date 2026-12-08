@@ -4,9 +4,9 @@
 
 import {expect} from 'chai';
 
-import {$renderer, $scene} from '../../model-viewer-base.js';
+import {$renderer} from '../../model-viewer-base.js';
 import {ModelViewerElement} from '../../model-viewer.js';
-import {timePasses, waitForEvent} from '../../utilities.js';
+import {waitForEvent} from '../../utilities.js';
 import {assetPath, rafPasses} from '../helpers.js';
 
 const waitFrames = async (count: number = 6) => {
@@ -100,7 +100,7 @@ suite('LD Bloom Render', () => {
   test('neutral tone mapping with bloom off renders without GL errors',
        async () => {
          element.src = assetPath('models/Astronaut.glb');
-         element.toneMapping = 'neutral';
+         element.setAttribute('tone-mapping', 'neutral');
          element.bloom = true;
          element.bloomStrength = 0;
 
@@ -123,7 +123,7 @@ suite('LD Bloom Render', () => {
   test('neutral tone mapping with bloom default renders without GL errors',
        async () => {
          element.src = assetPath('models/Astronaut.glb');
-         element.toneMapping = 'neutral';
+         element.setAttribute('tone-mapping', 'neutral');
          element.bloom = true;
 
          await waitForEvent(element, 'load');
@@ -145,7 +145,7 @@ suite('LD Bloom Render', () => {
   test('filmic tone mapping with bloom off renders without GL errors',
        async () => {
          element.src = assetPath('models/Astronaut.glb');
-         element.toneMapping = 'filmic-high-contrast';
+         element.setAttribute('tone-mapping', 'filmic-high-contrast');
          element.bloom = true;
          element.bloomStrength = 0;
 
@@ -168,7 +168,7 @@ suite('LD Bloom Render', () => {
   test('filmic tone mapping with bloom default renders without GL errors',
        async () => {
          element.src = assetPath('models/Astronaut.glb');
-         element.toneMapping = 'filmic-high-contrast';
+         element.setAttribute('tone-mapping', 'filmic-high-contrast');
          element.bloom = true;
 
          await waitForEvent(element, 'load');
@@ -189,7 +189,7 @@ suite('LD Bloom Render', () => {
 
   test('bloom strength 0 approximates bloom off', async () => {
     element.src = assetPath('models/Astronaut.glb');
-    element.toneMapping = 'neutral';
+    element.setAttribute('tone-mapping', 'neutral');
 
     await waitForEvent(element, 'load');
 
@@ -212,11 +212,11 @@ suite('LD Bloom Render', () => {
 
     await waitForEvent(element, 'load');
 
-    element.toneMapping = 'neutral';
+    element.setAttribute('tone-mapping', 'neutral');
     await waitFrames();
     const neutralPixels = readPixels(element);
 
-    element.toneMapping = 'filmic-high-contrast';
+    element.setAttribute('tone-mapping', 'filmic-high-contrast');
     await waitFrames();
     const filmicPixels = readPixels(element);
 
@@ -228,10 +228,11 @@ suite('LD Bloom Render', () => {
   test('filmic with bloom, AO, and outline renders without GL errors',
        async () => {
          element.src = assetPath('models/Astronaut.glb');
-         element.toneMapping = 'filmic-high-contrast';
+         element.setAttribute('tone-mapping', 'filmic-high-contrast');
          element.bloom = true;
          element.ambientOcclusion = true;
-         element.selectionOutlineMode = 'always';
+         (element as unknown as {selectionOutlineMode: string})
+             .selectionOutlineMode = 'always';
 
          await waitForEvent(element, 'load');
          await waitFrames();
