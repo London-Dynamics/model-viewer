@@ -18,6 +18,7 @@ import {PhysicalCamera} from 'three-gpu-pathtracer';
 import {FullScreenQuad} from 'three/examples/jsm/postprocessing/Pass.js';
 
 import {EffectComposerInterface} from '../../../model-viewer-base.js';
+import {applyFilmicToMaterial} from '../../filmic-high-contrast.js';
 import {ModelScene} from '../../ModelScene.js';
 import {AmbientOcclusionOptions, LDAmbientOcclusionComposer,} from '../ld-ambient-occlusion/LDAmbientOcclusionComposer.js';
 
@@ -564,6 +565,22 @@ export class LDPathTracerComposer implements EffectComposerInterface {
       return;
     }
     this.prepareRendererOutput();
+    
+    if (this.scene.toneMapping === 7) {
+      this.scene.traverse((object: any) => {
+        if (object.isMesh) {
+          const materials = Array.isArray(object.material) ?
+              object.material :
+              [object.material];
+          materials.forEach((material: any) => {
+            if (material) {
+              applyFilmicToMaterial(material);
+            }
+          });
+        }
+      });
+    }
+    
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, this.scene.getCamera());
   }

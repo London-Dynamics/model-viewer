@@ -14,7 +14,6 @@
  */
 
 import {ClampToEdgeWrapping, CustomToneMapping, Data3DTexture, DataTexture, FloatType, Material, NearestFilter, NoColorSpace, RGBAFormat, ShaderChunk} from 'three';
-import {Fn, float, int, ivec2, ivec3, log2, max, min, mix, step, texture, texture3D, vec3} from 'three/tsl';
 
 import {FILMIC_CONTRAST_B64, FILMIC_CONTRAST_SIZE, FILMIC_DESAT_B64, FILMIC_DESAT_SIZE} from './filmic-high-contrast-luts.js';
 
@@ -140,7 +139,7 @@ export const filmicHighContrastDisplay = (
 let desatTexture: Data3DTexture|null = null;
 let contrastTexture: DataTexture|null = null;
 
-const ensureTextures = (): {desat: Data3DTexture, contrast: DataTexture} => {
+export const ensureFilmicTextures = (): {desat: Data3DTexture, contrast: DataTexture} => {
   if (desatTexture != null && contrastTexture != null) {
     return {desat: desatTexture, contrast: contrastTexture};
   }
@@ -239,109 +238,61 @@ vec3 CustomToneMapping(vec3 color) {
 }
 `;
 
-const previousOnBeforeCompile = Material.prototype.onBeforeCompile;
-let webglInstalled = false;
-
 /**
- * WebGL materials read CustomToneMapping from the shader chunk. The settled
- * path trace uses the WebGPU renderer instead; see installFilmicHighContrastWebGPU.
+ * Build the modified tonemapping_pars_fragment chunk with filmic uniforms and
+ * the CustomToneMapping implementation. Throws if the stub is missing.
  */
-export const installFilmicHighContrastPresentation = (): void => {
-  if (webglInstalled) {
-    return;
+export const buildFilmicToneMappingPars = (): string => {
+  const stub = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+  if (!ShaderChunk.tonemapping_pars_fragment.includes(stub)) {
+    throw new Error(
+        'filmic-high-contrast: tonemapping_pars_fragment missing CustomToneMapping stub');
   }
-  webglInstalled = true;
-  const {desat, contrast} = ensureTextures();
-  if (!ShaderChunk.tonemapping_pars_fragment.includes('filmicDesat')) {
-    ShaderChunk.tonemapping_pars_fragment =
-        ShaderChunk.tonemapping_pars_fragment
-            .replace(
-                'uniform float toneMappingExposure;',
-                `uniform float toneMappingExposure;
+  return ShaderChunk.tonemapping_pars_fragment
+      .replace(
+          'uniform float toneMappingExposure;',
+          `uniform float toneMappingExposure;
 uniform sampler3D filmicDesat;
 uniform sampler2D filmicContrast;`)
-            .replace(
-                'vec3 CustomToneMapping( vec3 color ) { return color; }',
-                CUSTOM_TONE_MAPPING);
-  }
-  Material.prototype.onBeforeCompile = function(shader, renderer) {
-    shader.uniforms.filmicDesat = {value: desat};
-    shader.uniforms.filmicContrast = {value: contrast};
-    previousOnBeforeCompile.call(this, shader, renderer);
-  };
+      .replace(stub, CUSTOM_TONE_MAPPING);
 };
 
-const srgbChannelToLinear = (encoded: {div: (value: number) => any, add: (value: number) => any}) => {
-  const low = encoded.div(12.92);
-  const high = encoded.add(0.055).div(1.055).pow(2.4);
-  return mix(low, high, step(float(0.04045), encoded as never));
-};
+const filmicAppliedMaterials = new WeakSet<Material>();
 
-const loadDesat = (x: unknown, y: unknown, z: unknown) => texture3D(
-    desatTexture as Data3DTexture, ivec3(x as never, y as never, z as never))
-    .setSampler(false).rgb;
-
-const loadContrast = (index: unknown) => texture(
-    contrastTexture as DataTexture, ivec2(index as never, int(0)))
-    .setSampler(false).r;
-
-export const filmicHighContrastToneMapping = (Fn as (fn: (inputs: any) => unknown) => any)(([color, exposure]: any[]) => {
-  const safe = max(color.mul(exposure), float(0));
-  const logCoord = log2(max(safe, float(1e-20)))
-      .sub(LOG_MIN)
-      .div(LOG_SPAN)
-      .clamp(0, 1);
-  const p = logCoord.mul(DESAT_EDGE);
-  const i = min(p.floor(), vec3(DESAT_EDGE - 1));
-  const f = p.sub(i);
-  const ix = int(i.x);
-  const iy = int(i.y);
-  const iz = int(i.z);
-  const c000 = loadDesat(ix, iy, iz);
-  const c100 = loadDesat(ix.add(int(1)), iy, iz);
-  const c010 = loadDesat(ix, iy.add(int(1)), iz);
-  const c110 = loadDesat(ix.add(int(1)), iy.add(int(1)), iz);
-  const c001 = loadDesat(ix, iy, iz.add(int(1)));
-  const c101 = loadDesat(ix.add(int(1)), iy, iz.add(int(1)));
-  const c011 = loadDesat(ix, iy.add(int(1)), iz.add(int(1)));
-  const c111 = loadDesat(ix.add(int(1)), iy.add(int(1)), iz.add(int(1)));
-  const c00 = mix(c000, c100, f.x);
-  const c10 = mix(c010, c110, f.x);
-  const c01 = mix(c001, c101, f.x);
-  const c11 = mix(c011, c111, f.x);
-  const desat = mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
-  const contrastOf = (channel: {mul: (value: number) => any}) => {
-    const stretched = channel.mul(1 / 0.66).clamp(0, 1);
-    const position = stretched.mul(CONTRAST_EDGE);
-    const index = min(position.floor(), float(CONTRAST_EDGE - 1));
-    const fraction = position.sub(index);
-    return mix(
-        loadContrast(int(index)), loadContrast(int(index).add(int(1))),
-        fraction);
-  };
-  return vec3(
-      srgbChannelToLinear(contrastOf(desat.r)),
-      srgbChannelToLinear(contrastOf(desat.g)),
-      srgbChannelToLinear(contrastOf(desat.b)));
-}).setLayout({
-  name: 'filmicHighContrastToneMapping',
-  type: 'vec3',
-  inputs: [
-    {name: 'color', type: 'vec3'},
-    {name: 'exposure', type: 'float'},
-  ],
-});
-
-const webgpuInstalled = new WeakSet<object>();
-
-export const installFilmicHighContrastWebGPU = (renderer: {
-  library: {addToneMapping: (fn: unknown, toneMapping: number) => void}
-}): void => {
-  ensureTextures();
-  if (webgpuInstalled.has(renderer)) {
+/**
+ * Apply filmic tone mapping hook to a built-in material. Idempotent.
+ * Skips ShaderMaterial and materials with toneMapped === false.
+ * The hook only injects shader code when toneMapping === CustomToneMapping.
+ */
+export const applyFilmicToMaterial = (material: Material): void => {
+  if (filmicAppliedMaterials.has(material)) {
     return;
   }
-  webgpuInstalled.add(renderer);
-  renderer.library.addToneMapping(
-      filmicHighContrastToneMapping, CustomToneMapping);
+  if (material.toneMapped === false || (material as any).isShaderMaterial ||
+      (material as any).isRawShaderMaterial) {
+    return;
+  }
+  filmicAppliedMaterials.add(material);
+
+  const previousOnBeforeCompile = material.onBeforeCompile;
+  const previousCustomProgramCacheKey = material.customProgramCacheKey;
+
+  material.onBeforeCompile = function(shader, renderer) {
+    if (shader.fragmentShader.includes('<tonemapping_pars_fragment>') &&
+        (shader as any).toneMapping === CustomToneMapping) {
+      const {desat, contrast} = ensureFilmicTextures();
+      shader.uniforms.filmicDesat = {value: desat};
+      shader.uniforms.filmicContrast = {value: contrast};
+    }
+    previousOnBeforeCompile.call(this, shader, renderer);
+  };
+
+  material.customProgramCacheKey = function() {
+    const previous =
+        previousCustomProgramCacheKey ? previousCustomProgramCacheKey.call(this) : '';
+    return previous + '|ld-filmic';
+  };
+
+  material.needsUpdate = true;
 };
+

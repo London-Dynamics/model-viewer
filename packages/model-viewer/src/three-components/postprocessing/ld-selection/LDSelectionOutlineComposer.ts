@@ -11,7 +11,7 @@ import {
 } from 'three';
 import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import {OutlinePass} from 'three/examples/jsm/postprocessing/OutlinePass.js';
-import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {LDOutputPass} from '../LDOutputPass.js';
 import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
 
 import {EffectComposerInterface} from '../../../model-viewer-base.js';
@@ -179,7 +179,7 @@ export class LDSelectionOutlineComposer implements EffectComposerInterface {
         this.scene,
         this.camera,
         this.style);
-    const outputPass = new OutputPass();
+    const outputPass = new LDOutputPass();
 
     const originalOutputRender = outputPass.render.bind(outputPass);
     outputPass.render = (renderer, writeBuffer, readBuffer, deltaTime,

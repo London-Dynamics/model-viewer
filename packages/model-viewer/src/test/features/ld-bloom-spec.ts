@@ -620,7 +620,7 @@ suite('LD Bloom', () => {
 
     const composer = getComposer(element);
     const outputPass = composer.outputPass!;
-    outputPass.fsQuad.render = () => {};
+    outputPass._fsQuad.render = () => {};
 
     const renderer = {
       autoClearColor: true,
