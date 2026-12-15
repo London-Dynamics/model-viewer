@@ -3204,5 +3204,19 @@
         "description": "Fires when a transform ends. detail.active is null; detail.transform is the final state. Each completed gesture — including <code>alignObjects</code> — is recorded as one undo step (see <a href=\"../docs/#ldHistory\">LD History</a>)."
       }
     ]
+  },
+  {
+    "Title": "LD Underlays",
+    "htmlName": "ld_underlays",
+    "Properties": [
+      {
+        "name": "underlays",
+        "htmlName": "underlays",
+        "description": "JS-only property (not reflected to an attribute) accepting an array of <code>Underlay</code> items (<code>{ id, src, width, height, planToImage, visible?, opacity? }</code>). Reassign the array to update; in-place mutations do not trigger a re-render. Entries are diffed by <code>id</code>, keep loaded textures when <code>src</code> is unchanged, and dispose removed textures and meshes. Each quad inverts the general 2D affine <code>planToImage</code> matrix into plan metres (<code>x → X</code>, <code>y → Z</code>), reuses the <code>addGridShapeLines</code> centring offset, renders in array order beneath geometry using the grid's Z lift and depth settings, and downscales images exceeding <code>renderer.capabilities.maxTextureSize</code>.",
+        "links": [
+          "<a href=\"../examples/ld_underlays/#cad-underlays\">CAD Conversion API Underlays</a>"
+        ]
+      }
+    ]
   }
 ]

@@ -55,12 +55,19 @@ const FADE_BAND_MIN = 1e-3;
  * with only a tiny gap even when room shell floor meshes are hidden, which otherwise
  * causes coplanar z-fighting (often as flickering triangles along quad diagonals).
  */
-function getGridLiftY(scene: {
+export function getGridLiftY(scene: {
   size: Vector3;
   boundingBox: { min: Vector3 };
 }): number {
   const floorY = scene.boundingBox.min.y;
-  const maxHoriz = Math.max(scene.size.x, scene.size.z, 1e-6);
+  if (!Number.isFinite(floorY)) {
+    return 0;
+  }
+  const maxHoriz = Math.max(
+    Number.isFinite(scene.size.x) ? scene.size.x : 0,
+    Number.isFinite(scene.size.z) ? scene.size.z : 0,
+    1e-6
+  );
   const lift = Math.max(0.006, 0.0015 * maxHoriz);
   return floorY + lift;
 }

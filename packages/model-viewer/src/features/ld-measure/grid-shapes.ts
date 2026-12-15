@@ -7,6 +7,7 @@ type GridShapeDeps = {
   sceneSymbol: symbol; gridContainerSymbol: symbol; needsRenderSymbol: symbol;
   createGrid: () => void;
   getGridTargetObject: () => Object3D | null;
+  onPlanOffsetChange?: (offset: [number, number]) => void;
 };
 
 const GRID_SHAPES_CONTAINER_NAME = 'ld-grid-shapes';
@@ -629,6 +630,7 @@ export function addGridShapeLines(
 
   const shapeGroup = new Object3D();
   shapeGroup.name = `ld-grid-shape:${id}`;
+  shapeGroup.userData.planOffset = [offsetX, offsetZ] as [number, number];
 
   strokes.forEach((stroke) => {
     if (stroke.points.length < 2) {
@@ -678,13 +680,28 @@ export function addGridShapeLines(
   const shapesContainer = getOrCreateGridShapesContainer(host, deps);
   shapesContainer.add(shapeGroup);
   host._gridShapeGroupsById.set(id, shapeGroup);
+  deps.onPlanOffsetChange?.([offsetX, offsetZ]);
   host[deps.needsRenderSymbol]();
 
   return id;
 }
 
+function getLatestGridShapePlanOffset(host: any): [number, number] {
+  let latest: [number, number] = [0, 0];
+  host._gridShapeGroupsById.forEach((group: Object3D) => {
+    const offset = group.userData?.planOffset as [number, number]|undefined;
+    if (offset) {
+      latest = [offset[0], offset[1]];
+    }
+  });
+  return latest;
+}
+
 export function removeGridShapeLines(
-    host: any, needsRenderSymbol: symbol, id: string): boolean {
+    host: any,
+    needsRenderSymbol: symbol,
+    id: string,
+    onPlanOffsetChange?: (offset: [number, number]) => void): boolean {
   const shapeGroup = host._gridShapeGroupsById.get(id);
   if (!shapeGroup) {
     return false;
@@ -693,13 +710,16 @@ export function removeGridShapeLines(
   shapeGroup.parent?.remove(shapeGroup);
   host._disposeRenderableObject(shapeGroup);
   host._gridShapeGroupsById.delete(id);
+  onPlanOffsetChange?.(getLatestGridShapePlanOffset(host));
   host[needsRenderSymbol]();
   return true;
 }
 
-export function clearGridShapeLines(host: any) {
+export function clearGridShapeLines(
+    host: any, onPlanOffsetChange?: (offset: [number, number]) => void) {
   host._gridShapeGroupsById.forEach((_group: Object3D, id: string) => {
     host.removeGridShapeLines(id);
   });
   host._gridShapeGroupsById.clear();
+  onPlanOffsetChange?.([0, 0]);
 }

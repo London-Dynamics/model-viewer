@@ -1,0 +1,364 @@
+{
+  "candidates": [
+    {
+      "id": "room-1",
+      "type": "room",
+      "recommended": true,
+      "metadata": {
+        "page": null,
+        "title": null,
+        "roomName": null,
+        "area": 10.773,
+        "score": 2,
+        "scale": {
+          "found": true,
+          "confidence": 0.92,
+          "source": "file-units",
+          "metresPerSourceUnit": 1
+        },
+        "rotation": null,
+        "renderScale": null,
+        "walls": 4,
+        "doors": 0,
+        "windows": 0,
+        "columns": 0,
+        "units": "m"
+      },
+      "spec": {
+        "kind": "space",
+        "height": 2.5,
+        "artboardLength": 5,
+        "artboardWidth": 5.6,
+        "perimeter": [
+          {
+            "id": "p0",
+            "start": [
+              3.2,
+              0.2
+            ],
+            "end": [
+              3.185,
+              3.8
+            ],
+            "thickness": 0.15
+          },
+          {
+            "id": "p1",
+            "start": [
+              3.185,
+              3.8
+            ],
+            "end": [
+              0.2,
+              3.8
+            ],
+            "thickness": 0.2
+          },
+          {
+            "id": "p2",
+            "start": [
+              0.2,
+              3.8
+            ],
+            "end": [
+              0.2,
+              0.2
+            ],
+            "thickness": 0.2
+          },
+          {
+            "id": "p3",
+            "start": [
+              0.2,
+              0.2
+            ],
+            "end": [
+              3.2,
+              0.2
+            ],
+            "thickness": 0.2
+          }
+        ],
+        "doors": [],
+        "windows": []
+      },
+      "image": {
+        "key": "room-1",
+        "mimeType": "image/jpeg",
+        "width": 631,
+        "height": 716,
+        "planToImage": [
+          160,
+          0,
+          0,
+          -160,
+          38.4,
+          678.4
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/47faeefb95c549889a4307605954a1cf.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-room-1.jpg"
+      },
+      "thumbnail": {
+        "key": "room-1-thumb",
+        "mimeType": "image/jpeg",
+        "width": 451,
+        "height": 512,
+        "planToImage": [
+          114.358162,
+          0,
+          0,
+          -114.413408,
+          27.445959,
+          485.112849
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/c9705c7c2e3c423ba799950856b657ba.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-room-1-thumb.jpg"
+      }
+    },
+    {
+      "id": "room-2",
+      "type": "room",
+      "recommended": false,
+      "metadata": {
+        "page": null,
+        "title": null,
+        "roomName": null,
+        "area": 8.847,
+        "score": 2,
+        "scale": {
+          "found": true,
+          "confidence": 0.92,
+          "source": "file-units",
+          "metresPerSourceUnit": 1
+        },
+        "rotation": null,
+        "renderScale": null,
+        "walls": 4,
+        "doors": 0,
+        "windows": 0,
+        "columns": 0,
+        "units": "m"
+      },
+      "spec": {
+        "kind": "space",
+        "height": 2.5,
+        "artboardLength": 4.465,
+        "artboardWidth": 5.6,
+        "perimeter": [
+          {
+            "id": "p0",
+            "start": [
+              3.335,
+              3.8
+            ],
+            "end": [
+              3.35,
+              0.2
+            ],
+            "thickness": 0.15
+          },
+          {
+            "id": "p1",
+            "start": [
+              3.35,
+              0.2
+            ],
+            "end": [
+              5.8,
+              0.2
+            ],
+            "thickness": 0.2
+          },
+          {
+            "id": "p2",
+            "start": [
+              5.8,
+              0.2
+            ],
+            "end": [
+              5.8,
+              3.8
+            ],
+            "thickness": 0.2
+          },
+          {
+            "id": "p3",
+            "start": [
+              5.8,
+              3.8
+            ],
+            "end": [
+              3.335,
+              3.8
+            ],
+            "thickness": 0.2
+          }
+        ],
+        "doors": [],
+        "windows": []
+      },
+      "image": {
+        "key": "room-2",
+        "mimeType": "image/jpeg",
+        "width": 544,
+        "height": 716,
+        "planToImage": [
+          160,
+          0,
+          0,
+          -160,
+          -453.6,
+          678.4
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/3cd3a434f9d24177afcb5e13cfc2c5d5.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-room-2.jpg"
+      },
+      "thumbnail": {
+        "key": "room-2-thumb",
+        "mimeType": "image/jpeg",
+        "width": 389,
+        "height": 512,
+        "planToImage": [
+          114.411765,
+          0,
+          0,
+          -114.413408,
+          -324.357353,
+          485.112849
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/ea9ef1b1db7247c89a3d6ff0a1bbe00a.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-room-2-thumb.jpg"
+      }
+    },
+    {
+      "id": "sheet",
+      "type": "sheet",
+      "recommended": false,
+      "metadata": {
+        "page": null,
+        "title": null,
+        "roomName": null,
+        "area": null,
+        "score": null,
+        "scale": {
+          "found": true,
+          "confidence": 0.92,
+          "source": "file-units",
+          "metresPerSourceUnit": 1
+        },
+        "rotation": null,
+        "renderScale": null,
+        "walls": null,
+        "doors": null,
+        "windows": null,
+        "columns": null,
+        "units": null
+      },
+      "spec": null,
+      "image": {
+        "key": "sheet",
+        "mimeType": "image/jpeg",
+        "width": 1036,
+        "height": 716,
+        "planToImage": [
+          160,
+          0,
+          0,
+          -160,
+          38.4,
+          678.4
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/ea6b40952e304dd8bb4880c9b5020235.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-sheet.jpg"
+      },
+      "thumbnail": {
+        "key": "sheet-thumb",
+        "mimeType": "image/jpeg",
+        "width": 512,
+        "height": 354,
+        "planToImage": [
+          79.073359,
+          0,
+          0,
+          -79.106145,
+          18.977606,
+          335.410056
+        ],
+        "file": "https://api.v2.londondynamics.com/user-files/files/66099e4729fb4969a7022b28c50a12e7.jpg",
+        "fileName": "20261215T111037Z-4b7b40/sample-room-sheet-thumb.jpg"
+      }
+    }
+  ],
+  "warnings": [],
+  "errors": [],
+  "source": {
+    "format": "dxf",
+    "pageCount": 1,
+    "dwgVersion": null,
+    "conversion": null
+  },
+  "jobId": "20261215T111037Z-4b7b40",
+  "status": "succeeded",
+  "outputs": [
+    {
+      "role": "plan-image",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 631,
+      "height": 716,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-room-1.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/47faeefb95c549889a4307605954a1cf.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/47faeefb95c549889a4307605954a1cf.jpg"
+    },
+    {
+      "role": "plan-thumbnail",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 451,
+      "height": 512,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-room-1-thumb.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/c9705c7c2e3c423ba799950856b657ba.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/c9705c7c2e3c423ba799950856b657ba.jpg"
+    },
+    {
+      "role": "plan-image",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 544,
+      "height": 716,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-room-2.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/3cd3a434f9d24177afcb5e13cfc2c5d5.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/3cd3a434f9d24177afcb5e13cfc2c5d5.jpg"
+    },
+    {
+      "role": "plan-thumbnail",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 389,
+      "height": 512,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-room-2-thumb.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/ea9ef1b1db7247c89a3d6ff0a1bbe00a.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/ea9ef1b1db7247c89a3d6ff0a1bbe00a.jpg"
+    },
+    {
+      "role": "plan-image",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 1036,
+      "height": 716,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-sheet.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/ea6b40952e304dd8bb4880c9b5020235.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/ea6b40952e304dd8bb4880c9b5020235.jpg"
+    },
+    {
+      "role": "plan-thumbnail",
+      "destination": "public-upload",
+      "contentType": "image/jpeg",
+      "width": 512,
+      "height": 354,
+      "fileName": "20261215T111037Z-4b7b40/sample-room-sheet-thumb.jpg",
+      "url": "https://api.v2.londondynamics.com/user-files/files/66099e4729fb4969a7022b28c50a12e7.jpg",
+      "filePath": "https://api.v2.londondynamics.com/user-files/files/66099e4729fb4969a7022b28c50a12e7.jpg"
+    }
+  ]
+}

@@ -72,6 +72,8 @@ type LineGroup = {
 
 const $measureContainer = Symbol('measureContainer');
 const $gridContainer = Symbol('gridContainer');
+export const $gridShapePlanOffset = Symbol('gridShapePlanOffset');
+export const $onGridShapeOffsetChange = Symbol('onGridShapeOffsetChange');
 
 export const LDMeasureMixin = <T extends Constructor<ModelViewerElementBase>>(
   ModelViewerElement: T
@@ -124,6 +126,18 @@ export const LDMeasureMixin = <T extends Constructor<ModelViewerElementBase>>(
     ) as HTMLElement;
 
     protected [$gridContainer]: Object3D | null = null;
+    protected [$gridShapePlanOffset]: [number, number] = [0, 0];
+
+    protected [$onGridShapeOffsetChange](_offset: [number, number]) {}
+
+    private _setGridShapePlanOffset(offset: [number, number]) {
+      const prev = this[$gridShapePlanOffset];
+      if (prev[0] === offset[0] && prev[1] === offset[1]) {
+        return;
+      }
+      this[$gridShapePlanOffset] = [offset[0], offset[1]];
+      this[$onGridShapeOffsetChange](this[$gridShapePlanOffset]);
+    }
 
     protected _measureWidthElement: HTMLElement | null = null;
     protected _measureHeightElement: HTMLElement | null = null;
@@ -468,6 +482,7 @@ export const LDMeasureMixin = <T extends Constructor<ModelViewerElementBase>>(
           needsRenderSymbol: $needsRender,
           createGrid: () => this._createGrid(),
           getGridTargetObject: () => this._getGridTargetObject(),
+          onPlanOffsetChange: (offset) => this._setGridShapePlanOffset(offset),
         },
         paths,
         options
@@ -475,11 +490,18 @@ export const LDMeasureMixin = <T extends Constructor<ModelViewerElementBase>>(
     }
 
     removeGridShapeLines(id: string): boolean {
-      return removeGridShapeLinesImpl(this, $needsRender, id);
+      return removeGridShapeLinesImpl(
+        this,
+        $needsRender,
+        id,
+        (offset) => this._setGridShapePlanOffset(offset)
+      );
     }
 
     private _clearGridShapeLines() {
-      clearGridShapeLinesImpl(this);
+      clearGridShapeLinesImpl(this, (offset) =>
+        this._setGridShapePlanOffset(offset)
+      );
     }
 
     private _setGridShapesVisible(visible: boolean) {

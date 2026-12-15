@@ -37,6 +37,7 @@ import {LDRenderPipelineMixin} from './features/ld-render-pipeline.js';
 import {LDSelectionMixin} from './features/ld-selection/index.js';
 import {LDServerAIDenoiseMixin} from './features/ld-server-ai-denoise.js';
 import {LDSkyboxRotationMixin} from './features/ld-skybox-rotation.js';
+import {LDUnderlaysMixin} from './features/ld-underlays/index.js';
 import {LoadingMixin} from './features/loading.js';
 import {SceneGraphMixin} from './features/scene-graph.js';
 import {StagingMixin} from './features/staging.js';
@@ -47,20 +48,23 @@ import ModelViewerElementBase from './model-viewer-base.js';
 export {CanvasTexture, FileLoader, Loader, NearestFilter} from 'three';
 
 const ModelViewerElementImpl = LDMaterialSwapMixin(LDMaterialManagerMixin(
-    LDFloatingObjectAnchorMixin(LDMeasureMixin(LDRenderPipelineMixin(LDBloomMixin(
-        LDServerAIDenoiseMixin(LDPathTracerMixin(LDAmbientOcclusionMixin(
-            LDModularMixin(LDSelectionMixin(LDLightsMixin(LDImageCaptureMixin(
-                LDCameraMixin(LDSkyboxRotationMixin(LDEnvironmentMixin(
-                    LDAnimationMixin(LDDebugMixin(AnnotationMixin(SceneGraphMixin(
-                        StagingMixin(EnvironmentMixin(LDControlsMixin(
-                            LDARMixin(ARMixin(LoadingMixin(AnimationMixin(
-                                ModelViewerElementBase)))))))))))))))))))))))))));
+    LDFloatingObjectAnchorMixin(LDUnderlaysMixin(LDMeasureMixin(
+        LDRenderPipelineMixin(LDBloomMixin(LDServerAIDenoiseMixin(
+            LDPathTracerMixin(LDAmbientOcclusionMixin(LDModularMixin(
+                LDSelectionMixin(LDLightsMixin(LDImageCaptureMixin(
+                    LDCameraMixin(LDSkyboxRotationMixin(LDEnvironmentMixin(
+                        LDAnimationMixin(LDDebugMixin(AnnotationMixin(
+                            SceneGraphMixin(StagingMixin(EnvironmentMixin(
+                                LDControlsMixin(LDARMixin(ARMixin(LoadingMixin(
+                                    AnimationMixin(
+                                        ModelViewerElementBase))))))))))))))))))))))))))));
 
 export const ModelViewerElement = ModelViewerElementImpl;
 export type ModelViewerElement = InstanceType<typeof ModelViewerElementImpl>;
 
 export {MATERIAL_SWAP_ERROR_EVENT, MATERIAL_SWAP_EVENT, MaterialSwapError,} from './features/ld-material-swap.js';
 export type{MaterialSwapApplied, MaterialSwapErrorDetail, MaterialSwapFailed, MaterialSwapOptions, MaterialSwapRequest, MaterialSwapResult,} from './features/ld-material-swap.js';
+export type{PlanToImageMatrix, Underlay} from './features/ld-underlays/index.js';
 
 export type{RGB, RGBA} from './three-components/gltf-instance/gltf-2.0';
 export {ModelLoadError} from './three-components/load-issues.js';

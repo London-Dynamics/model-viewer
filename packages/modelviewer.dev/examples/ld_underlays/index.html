@@ -1,0 +1,415 @@
+<!--
+/*
+* Copyright 2026 London Dynamics. All Rights Reserved.
+* Licensed under the Apache License, Version 2.0 (the 'License');
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an 'AS IS' BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>&lt;model-viewer&gt; LD Underlays Examples</title>
+    <meta charset="utf-8" />
+    <meta
+      name="description"
+      content="&lt;model-viewer&gt; 2D reference image underlays examples"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link type="text/css" href="../../styles/examples.css" rel="stylesheet" />
+    <link type="text/css" href="../../styles/docs.css" rel="stylesheet" />
+    <link
+      rel="shortcut icon"
+      type="image/png"
+      href="../../assets/favicon.png"
+    />
+
+    <style type="text/tailwindcss"></style>
+    <script
+      src="../../styles/ld-ui-loader.js"
+      data-href="../../styles/ld-ui.css"
+    ></script>
+    <script src="https://unpkg.com/@tailwindcss/browser@4"></script>
+  </head>
+  <body class="ld">
+    <div class="examples-page">
+      <div class="sidebar" id="sidenav"></div>
+      <div id="toggle"></div>
+      <div class="examples-container">
+        <div class="sample">
+          <div id="cad-underlays" class="demo"></div>
+          <div class="content">
+            <div class="wrapper">
+              <h4 id="intro">
+                <span class="font-medium">LD Underlays </span>by
+                <a href="https://londondynamics.com" target="_blank"
+                  >London Dynamics</a
+                >. Render one or more 2D reference images (such as CAD drawings
+                from the Conversion API) beneath the 3D scene geometry.
+              </h4>
+              <div class="heading">
+                <h2 class="demo-title">CAD Conversion API Underlays</h2>
+                <p>
+                  Set the JS-only <code>underlays</code> property on
+                  <code>&lt;model-viewer&gt;</code>. Each underlay supplies an
+                  image URL, pixel size, and <code>planToImage</code> affine
+                  matrix. Underlays share the grid's Z lift, depth settings, and
+                  <code>addGridShapeLines</code> plan-to-world centring offset.
+                </p>
+                <p>
+                  This example loads a real response from the Conversion API
+                  (<code>conversion-response.json</code>, generated from
+                  <code>sample-room.dxf</code>) and aligns the rendered sheet
+                  and room drawings beneath the 3D model and perimeter lines.
+                </p>
+              </div>
+              <example-snippet stamp-to="cad-underlays" highlight-as="html">
+                <template>
+                  <model-viewer
+                    id="underlays-demo"
+                    camera-controls
+                    touch-action="pan-y"
+                    interaction-prompt="none"
+                    shadow-intensity="0.6"
+                    camera-orbit="0deg 25deg 13m"
+                    max-camera-orbit="auto auto 30m"
+                    grid
+                    grid-shapes
+                    src="../../shared-assets/models/cube.gltf"
+                    alt="3D model above CAD reference underlays"
+                  >
+                    <div
+                      id="underlays-hud"
+                      class="ld-hud ld-hud-top-left ld-hud-passive"
+                    >
+                      underlays: loading...
+                    </div>
+
+                    <div class="ld-panel">
+                      <div class="ld-card">
+                        <div class="ld-card-body">
+                          <h3 class="ld-panel-title">Underlays Control Panel</h3>
+                          <div class="ld-sections">
+                            <div class="ld-section">
+                              <span class="ld-section-label">Candidate</span>
+                              <div class="ld-row">
+                                <button
+                                  type="button"
+                                  class="ld-btn ld-btn-primary"
+                                  id="underlays-preset-sheet"
+                                >
+                                  Sheet + Rooms
+                                </button>
+                                <button
+                                  type="button"
+                                  class="ld-btn ld-btn-secondary"
+                                  id="underlays-preset-room1"
+                                >
+                                  Room 1
+                                </button>
+                                <button
+                                  type="button"
+                                  class="ld-btn ld-btn-secondary"
+                                  id="underlays-preset-room2"
+                                >
+                                  Room 2
+                                </button>
+                                <button
+                                  type="button"
+                                  class="ld-btn ld-btn-secondary"
+                                  id="underlays-swap-order"
+                                >
+                                  Swap Order
+                                </button>
+                                <button
+                                  type="button"
+                                  class="ld-btn ld-btn-secondary"
+                                  id="underlays-clear"
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                            </div>
+
+                            <div class="ld-section">
+                              <span class="ld-section-label">Display</span>
+                              <div class="ld-row">
+                                <label class="ld-toggle-row">
+                                  <span>Visible</span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked="true"
+                                    id="underlays-toggle-visible"
+                                    class="ld-switch"
+                                  >
+                                    <span class="ld-switch-knob"></span>
+                                  </button>
+                                </label>
+                                <label class="ld-toggle-row">
+                                  <span>Grid</span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked="true"
+                                    id="underlays-toggle-grid"
+                                    class="ld-switch"
+                                  >
+                                    <span class="ld-switch-knob"></span>
+                                  </button>
+                                </label>
+                                <label class="ld-toggle-row">
+                                  <span>Perimeter Lines</span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked="true"
+                                    id="underlays-toggle-shapes"
+                                    class="ld-switch"
+                                  >
+                                    <span class="ld-switch-knob"></span>
+                                  </button>
+                                </label>
+                              </div>
+                            </div>
+
+                            <div class="ld-section">
+                              <div class="ld-slider-header">
+                                <span class="ld-section-label">Opacity</span>
+                                <span
+                                  id="underlays-opacity-value"
+                                  class="ld-value"
+                                  >0.85</span
+                                >
+                              </div>
+                              <input
+                                type="range"
+                                id="underlays-opacity"
+                                class="ld-range"
+                                min="0"
+                                max="1"
+                                step="0.05"
+                                value="0.85"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </model-viewer>
+
+                  <script>
+                    (async () => {
+                      const viewer = document.getElementById('underlays-demo');
+                      const hud = document.getElementById('underlays-hud');
+                      const opacityInput =
+                        document.getElementById('underlays-opacity');
+                      const opacityValue = document.getElementById(
+                        'underlays-opacity-value'
+                      );
+
+                      const job = await fetch('./conversion-response.json').then(
+                        (r) => r.json()
+                      );
+
+                      const LOCAL_IMAGES = {
+                        'room-1': './assets/sample-room-room-1.jpg',
+                        'room-2': './assets/sample-room-room-2.jpg',
+                        sheet: './assets/sample-room-sheet.jpg',
+                      };
+
+                      // Apply Oikos's import y-flip so plan +y maps to world +Z (south).
+                      const flipPlanToImage = ([a, b, c, d, e, f]) => [
+                        a,
+                        b,
+                        -c,
+                        -d,
+                        e,
+                        f,
+                      ];
+
+                      const buildCandidateUnderlay = (candidate, visible, opacity) => ({
+                        id: candidate.id,
+                        src: LOCAL_IMAGES[candidate.id] || candidate.image.file,
+                        width: candidate.image.width,
+                        height: candidate.image.height,
+                        planToImage: flipPlanToImage(candidate.image.planToImage),
+                        visible,
+                        opacity,
+                      });
+
+                      const buildCandidateStrokes = (candidates) =>
+                        candidates.flatMap((c) =>
+                          (c.spec?.perimeter || []).map((wall) => ({
+                            points: [
+                              [wall.start[0], -wall.start[1]],
+                              [wall.end[0], -wall.end[1]],
+                            ],
+                            thickness: wall.thickness || 0.2,
+                            closed: false,
+                          }))
+                        );
+
+                      const byId = Object.fromEntries(
+                        job.candidates.map((c) => [c.id, c])
+                      );
+
+                      let activeMode = 'sheet';
+                      let reversedOrder = false;
+                      let visible = true;
+                      let opacity = 0.85;
+
+                      const applyState = () => {
+                        let list = [];
+                        let strokeCandidates = [];
+
+                        if (activeMode === 'sheet') {
+                          list = [
+                            buildCandidateUnderlay(byId['sheet'], visible, opacity),
+                            buildCandidateUnderlay(byId['room-1'], visible, opacity),
+                          ];
+                          if (reversedOrder) list.reverse();
+                          strokeCandidates = [byId['room-1'], byId['room-2']];
+                        } else if (activeMode === 'room-1') {
+                          list = [
+                            buildCandidateUnderlay(byId['room-1'], visible, opacity),
+                          ];
+                          strokeCandidates = [byId['room-1']];
+                        } else if (activeMode === 'room-2') {
+                          list = [
+                            buildCandidateUnderlay(byId['room-2'], visible, opacity),
+                          ];
+                          strokeCandidates = [byId['room-2']];
+                        }
+
+                        if (strokeCandidates.length > 0) {
+                          viewer.addGridShapeLines(
+                            buildCandidateStrokes(strokeCandidates),
+                            {
+                              id: 'cad-perimeter',
+                              color: '#2563eb',
+                            }
+                          );
+                        } else {
+                          viewer.removeGridShapeLines('cad-perimeter');
+                        }
+
+                        // Reassign array to trigger update (never mutate in place).
+                        viewer.underlays = list;
+                        hud.textContent =
+                          list.length === 0
+                            ? 'underlays: 0'
+                            : `underlays: [${list.map((u) => u.id).join(', ')}] | visible: ${visible} | opacity: ${opacity.toFixed(2)}`;
+                      };
+
+                      const setActivePreset = (mode) => {
+                        activeMode = mode;
+                        reversedOrder = false;
+                        applyState();
+                      };
+
+                      document
+                        .getElementById('underlays-preset-sheet')
+                        .addEventListener('click', () => setActivePreset('sheet'));
+                      document
+                        .getElementById('underlays-preset-room1')
+                        .addEventListener('click', () => setActivePreset('room-1'));
+                      document
+                        .getElementById('underlays-preset-room2')
+                        .addEventListener('click', () => setActivePreset('room-2'));
+                      document
+                        .getElementById('underlays-swap-order')
+                        .addEventListener('click', () => {
+                          reversedOrder = !reversedOrder;
+                          applyState();
+                        });
+                      document
+                        .getElementById('underlays-clear')
+                        .addEventListener('click', () => setActivePreset('none'));
+
+                      document
+                        .getElementById('underlays-toggle-visible')
+                        .addEventListener('click', (e) => {
+                          const el = e.currentTarget;
+                          visible = el.getAttribute('aria-checked') !== 'true';
+                          el.setAttribute('aria-checked', String(visible));
+                          applyState();
+                        });
+
+                      document
+                        .getElementById('underlays-toggle-grid')
+                        .addEventListener('click', (e) => {
+                          const el = e.currentTarget;
+                          const next = el.getAttribute('aria-checked') !== 'true';
+                          el.setAttribute('aria-checked', String(next));
+                          if (next) viewer.setAttribute('grid', '');
+                          else viewer.removeAttribute('grid');
+                        });
+
+                      document
+                        .getElementById('underlays-toggle-shapes')
+                        .addEventListener('click', (e) => {
+                          const el = e.currentTarget;
+                          const next = el.getAttribute('aria-checked') !== 'true';
+                          el.setAttribute('aria-checked', String(next));
+                          if (next) viewer.setAttribute('grid-shapes', '');
+                          else viewer.removeAttribute('grid-shapes');
+                        });
+
+                      opacityInput.addEventListener('input', (e) => {
+                        opacity = parseFloat(e.target.value);
+                        opacityValue.textContent = opacity.toFixed(2);
+                        applyState();
+                      });
+
+                      viewer.addEventListener('load', () => {
+                        applyState();
+                      });
+                    })();
+                  </script>
+                </template>
+              </example-snippet>
+            </div>
+          </div>
+        </div>
+        <div class="footer">
+          <ul></ul>
+          <div style="margin-top: 24px" class="copyright">
+            ©Copyright 2026 London Dynamics. Licensed under the Apache License
+            2.0.
+          </div>
+          <div id="footer-links"></div>
+        </div>
+      </div>
+    </div>
+    <script
+      type="module"
+      src="../../examples/built/docs-and-examples.js"
+    ></script>
+    <script type="module">
+      (() => {
+        init('examples-ld_underlays');
+      })();
+      (() => {
+        initFooterLinks();
+      })();
+    </script>
+
+    <!-- Documentation-specific dependencies: -->
+    <script type="module" src="../built/dependencies.js"></script>
+
+    <!-- Loads <model-viewer> on modern browsers: -->
+    <script
+      type="module"
+      src="../../../../node_modules/@london-dynamics/model-viewer/dist/model-viewer.js"
+    ></script>
+  </body>
+</html>
