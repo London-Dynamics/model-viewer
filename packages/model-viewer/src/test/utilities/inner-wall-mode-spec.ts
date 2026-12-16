@@ -43,7 +43,9 @@ suite('inner wall mode', () => {
     expect(isInnerWallCutaway('innerWall_0_left')).to.be.false;
     expect(isRoomWallNode('innerWall_0_left')).to.be.false;
     expect(isRoomWallNode('innerWallCutaway_0_top')).to.be.false;
+    expect(isRoomWallNode('wall_0_reveal')).to.be.false;
     expect(isRoomWallShellNode('wall_0')).to.be.true;
+    expect(isRoomWallShellNode('wall_0_reveal')).to.be.false;
     expect(isRoomWallShellNode('walls')).to.be.true;
     expect(isRoomWallShellNode('innerWalls')).to.be.true;
     expect(isRoomWallShellNode('innerWall_0')).to.be.true;

@@ -152,22 +152,30 @@ export function getRoomFloorY(baseModel: Object3D | null): number | null {
   return bbox.min.y;
 }
 
-/** A single wall: any `wall_*` node (case-insensitive). */
+const ROOM_WALL_REVEAL = /^wall_.+_reveal$/i;
+
+/** Opening reveal mesh attached to a perimeter wall (`wall_*_reveal`). */
+export function isRoomWallRevealNode(name: string | undefined): boolean {
+  return ROOM_WALL_REVEAL.test(name || '');
+}
+
+/** A single wall: any `wall_*` node except opening reveals (`wall_*_reveal`). */
 export function isRoomWallNode(name: string | undefined): boolean {
-  return (name || '').toLowerCase().startsWith('wall_');
+  const n = (name || '').toLowerCase();
+  return n.startsWith('wall_') && !isRoomWallRevealNode(n);
 }
 
 /**
- * Wall shell naming: `walls` / `wall_*`, and interior shells `innerWalls` /
- * `innerWall_*` plus the cutaway group and meshes. The walls toggle hides
- * these. Inner-wall mode still owns which inner meshes are shown while walls
- * are on.
+ * Wall shell naming: `walls` / `wall_*` (excluding `wall_*_reveal`), and
+ * interior shells `innerWalls` / `innerWall_*` plus the cutaway group and
+ * meshes. The walls toggle hides these. Inner-wall mode still owns which inner
+ * meshes are shown while walls are on.
  */
 export function isRoomWallShellNode(name: string | undefined): boolean {
   const n = (name || '').toLowerCase();
   return (
     n === 'walls' ||
-    n.startsWith('wall_') ||
+    isRoomWallNode(n) ||
     n === 'innerwalls' ||
     n.startsWith('innerwall_') ||
     n === 'innerwallscutaway' ||
@@ -176,12 +184,14 @@ export function isRoomWallShellNode(name: string | undefined): boolean {
 }
 
 /**
- * Outer (perimeter) wall shell: a `walls` group or any `wall_*` node. Inner
- * wall shells (`innerWalls`, `innerWall_*`, cutaway) are not included.
+ * Outer (perimeter) wall shell: a `walls` group or any `wall_*` node
+ * (excluding `wall_*_reveal`, which follows its parent wall and backface
+ * culling). Inner wall shells (`innerWalls`, `innerWall_*`, cutaway) are not
+ * included.
  */
 export function isRoomPerimeterWallShellNode(name: string | undefined): boolean {
   const n = (name || '').toLowerCase();
-  return n === 'walls' || n.startsWith('wall_');
+  return n === 'walls' || isRoomWallNode(n);
 }
 
 const INNER_WALL_PART =

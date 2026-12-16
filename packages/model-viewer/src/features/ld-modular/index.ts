@@ -53,6 +53,7 @@ import {
   isRoomFloorShellNode,
   isRoomPerimeterWallShellNode,
   isRoomWallNode,
+  isRoomWallRevealNode,
   isRoomWallShellNode,
   tryResnapToNearestWall,
   type SurfaceSnapHit,
@@ -695,15 +696,16 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       string,
       {
         wall: Object3D;
-        skirting: Object3D | null;
+        accessories: Object3D[];
         wallNormalLocal: Vector3;
+        wallPointLocal: Vector3;
       }
     > = new Map();
     private _roomAttachedObjectsByWallName: Map<string, Set<Object3D>> =
       new Map();
     private _roomFloorAttachedObjects: Set<Object3D> = new Set();
     private _roomHiddenAttachedObjects: Set<Object3D> = new Set();
-    private _roomHiddenSkirtings: Set<Object3D> = new Set();
+    private _roomHiddenWallAccessories: Set<Object3D> = new Set();
     private _tmpCameraWorldPos: Vector3 = new Vector3();
     private _tmpWallWorldPos: Vector3 = new Vector3();
     private _tmpCameraToWallDir: Vector3 = new Vector3();
@@ -1341,6 +1343,7 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
         if (isInnerWallCutaway(child.name)) return;
         if (
           this._isRoomWallShellNode(child.name) ||
+          isRoomWallRevealNode(child.name) ||
           this._isRoomFloorShellNode(child.name)
         ) {
           child.visible = true;
@@ -4851,6 +4854,27 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       return normal.normalize();
     }
 
+    private _inferWallPointLocal(wall: Object3D): Vector3 {
+      const mesh = (wall as any).isMesh
+        ? wall
+        : (wall as any).getObjectByProperty?.('isMesh', true);
+      const posAttr = mesh?.geometry?.attributes?.position?.array as
+        | ArrayLike<number>
+        | undefined;
+      if (!posAttr || posAttr.length < 3) {
+        return new Vector3(0, 0, 0);
+      }
+      const point = new Vector3(posAttr[0], posAttr[1], posAttr[2]);
+      if (mesh !== wall) {
+        mesh.updateWorldMatrix(true, false);
+        wall.updateWorldMatrix(true, false);
+        point.applyMatrix4(mesh.matrixWorld);
+        const invWall = wall.matrixWorld.clone().invert();
+        point.applyMatrix4(invWall);
+      }
+      return point;
+    }
+
     private _rebuildRoomWallVisibilityCache() {
       this._roomWallEntries.clear();
       this._roomAttachedObjectsByWallName.clear();
@@ -4866,17 +4890,24 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
         const wallName = child.name || '';
         if (!isRoomWallNode(wallName)) return;
         const wallIndex = this._getWallIndexFromName(wallName);
-        const skirtingName = wallIndex != null ? `skirting_${wallIndex}` : '';
-        const skirting =
-          skirtingName.length > 0
-            ? ((child as any).getObjectByName?.(
-                skirtingName
-              ) as Object3D | null)
-            : null;
+        const accessories: Object3D[] = [];
+        if (wallIndex != null && wallIndex.length > 0) {
+          for (const accessoryName of [
+            `skirting_${wallIndex}`,
+            `panelling_${wallIndex}`,
+            `wall_${wallIndex}_reveal`,
+          ]) {
+            const accessory = (child as any).getObjectByName?.(
+              accessoryName
+            ) as Object3D | null;
+            if (accessory) accessories.push(accessory);
+          }
+        }
         this._roomWallEntries.set(wallName, {
           wall: child,
-          skirting: skirting || null,
+          accessories,
           wallNormalLocal: this._inferWallNormalLocal(child),
+          wallPointLocal: this._inferWallPointLocal(child),
         });
       });
 
@@ -4914,10 +4945,12 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       }
 
       const wallEntry = this._roomWallEntries.get(wallName);
-      if (wallEntry?.skirting) {
-        wallEntry.skirting.visible = visible;
-        if (visible) this._roomHiddenSkirtings.delete(wallEntry.skirting);
-        else this._roomHiddenSkirtings.add(wallEntry.skirting);
+      if (wallEntry) {
+        for (const accessory of wallEntry.accessories) {
+          accessory.visible = visible;
+          if (visible) this._roomHiddenWallAccessories.delete(accessory);
+          else this._roomHiddenWallAccessories.add(accessory);
+        }
       }
     }
 
@@ -4925,11 +4958,11 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
       this._roomHiddenAttachedObjects.forEach((object) => {
         this._resolvePlacedObjectVisible(object, true);
       });
-      this._roomHiddenSkirtings.forEach((object) => {
+      this._roomHiddenWallAccessories.forEach((object) => {
         object.visible = true;
       });
       this._roomHiddenAttachedObjects.clear();
-      this._roomHiddenSkirtings.clear();
+      this._roomHiddenWallAccessories.clear();
       this._roomWallEntries.clear();
       this._roomAttachedObjectsByWallName.clear();
       this._roomFloorAttachedObjects.clear();
@@ -4957,7 +4990,9 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
           .copy(entry.wallNormalLocal)
           .transformDirection(entry.wall.matrixWorld)
           .normalize();
-        entry.wall.getWorldPosition(this._tmpWallWorldPos);
+        this._tmpWallWorldPos
+          .copy(entry.wallPointLocal)
+          .applyMatrix4(entry.wall.matrixWorld);
         this._tmpCameraToWallDir
           .copy(this._tmpWallWorldPos)
           .sub(this._tmpCameraWorldPos);
@@ -4990,7 +5025,9 @@ export const LDModularMixin = <T extends Constructor<ModelViewerElementBase>>(
     private _isRoomWallVisibilityCacheInvalid(): boolean {
       for (const [, entry] of this._roomWallEntries) {
         if (!entry.wall.parent) return true;
-        if (entry.skirting && !entry.skirting.parent) return true;
+        for (const accessory of entry.accessories) {
+          if (!accessory.parent) return true;
+        }
       }
       for (const [, objects] of this._roomAttachedObjectsByWallName) {
         for (const object of objects) {
