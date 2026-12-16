@@ -224,29 +224,77 @@ export const LDUnderlaysMixin = <T extends Constructor<ModelViewerElementBase>>(
         return;
       }
 
-      const image = new Image();
-      image.crossOrigin = 'anonymous';
-      image.onload = () => {
-        if (entry.loadToken !== token ||
-            this[$underlayEntries].get(entry.id) !== entry) {
+      const isStale = () =>
+          entry.loadToken !== token ||
+          this[$underlayEntries].get(entry.id) !== entry;
+
+      const applyLoadedImage = (img: HTMLImageElement) => {
+        if (isStale()) {
           return;
         }
         const texture =
-            createTextureFromImage(image, src, this._getMaxTextureSize());
+            createTextureFromImage(img, src, this._getMaxTextureSize());
         entry.texture = texture;
         entry.material.map = texture;
         entry.material.needsUpdate = true;
         entry.mesh.visible = entry.visible && entry.validGeometry;
         this[$needsRender]();
       };
-      image.onerror = () => {
-        if (entry.loadToken !== token ||
-            this[$underlayEntries].get(entry.id) !== entry) {
+
+      const failLoad = () => {
+        if (isStale()) {
           return;
         }
         console.warn(`[model-viewer] Failed to load underlay image: ${src}`);
         entry.mesh.visible = false;
         this[$needsRender]();
+      };
+
+      const loadViaCorsFetch = () => {
+        fetch(src, {mode: 'cors', credentials: 'omit', cache: 'reload'})
+            .then((response) => {
+              if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+              }
+              return response.blob();
+            })
+            .then((blob) => {
+              if (isStale()) {
+                return;
+              }
+              const objectUrl = URL.createObjectURL(blob);
+              const blobImage = new Image();
+              blobImage.onload = () => {
+                URL.revokeObjectURL(objectUrl);
+                applyLoadedImage(blobImage);
+              };
+              blobImage.onerror = () => {
+                URL.revokeObjectURL(objectUrl);
+                failLoad();
+              };
+              blobImage.src = objectUrl;
+            })
+            .catch(() => {
+              failLoad();
+            });
+      };
+
+      const image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = () => applyLoadedImage(image);
+      image.onerror = () => {
+        if (isStale()) {
+          return;
+        }
+        // Chrome can poison its HTTP cache when the host previously loaded the
+        // same URL in a plain <img> without `crossOrigin="anonymous"`. Retrying
+        // with `fetch(..., { mode: 'cors', cache: 'reload' })` bypasses that
+        // cached no-cors entry and gets the CORS response cleanly.
+        if (/^https?:\/\//i.test(src)) {
+          loadViaCorsFetch();
+        } else {
+          failLoad();
+        }
       };
       image.src = src;
     }
